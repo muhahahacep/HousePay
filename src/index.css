@@ -1,0 +1,36 @@
+@import url('https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700;800&display=swap');
+@import 'tailwindcss';
+
+@layer base {
+  :root {
+    font-family: 'Inter', sans-serif;
+    font-synthesis: none;
+    color-scheme: light;
+  }
+  html { scroll-behavior: smooth; }
+  body { min-width: 320px; min-height: 100vh; background: #f7f9fb; }
+  button, select { cursor: pointer; }
+  button { transition: all 180ms ease; }
+  ::selection { background: #a7f3d0; color: #064e3b; }
+  table { width: 100%; border-collapse: collapse; }
+  th { padding: 12px 10px; border-bottom: 1px solid #e2e8f0; text-align: left; font-size: 10px; font-weight: 600; color: #94a3b8; white-space: nowrap; }
+  td { padding: 13px 10px; border-bottom: 1px solid #f1f5f9; font-size: 11px; color: #64748b; white-space: nowrap; }
+  tbody tr:last-child td { border-bottom: 0; }
+}
+
+@layer components {
+  .card { @apply rounded-3xl border border-slate-200/80 bg-white p-5 shadow-[0_8px_30px_rgba(15,23,42,.045)]; }
+  .section-title { @apply text-sm font-bold tracking-[-.01em] text-slate-900; }
+  .section-sub { @apply mt-1 text-[10px] leading-4 text-slate-400; }
+  .btn-primary { @apply inline-flex items-center gap-2 rounded-xl bg-emerald-600 px-4 py-2.5 text-xs font-semibold text-white shadow-[0_6px_16px_rgba(5,150,105,.18)] hover:-translate-y-0.5 hover:bg-emerald-700; }
+  .btn-secondary { @apply inline-flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-xs font-semibold text-slate-600 shadow-sm hover:-translate-y-0.5 hover:bg-slate-50; }
+  .icon-btn { @apply grid size-8 place-items-center rounded-lg text-slate-400 hover:bg-slate-100 hover:text-slate-700; }
+  .link { @apply text-[10px] font-semibold text-emerald-600 hover:text-emerald-700; }
+  .side-link { @apply flex w-full items-center gap-3 rounded-xl px-3 py-3 text-left text-[11px] font-medium text-slate-400 hover:bg-white/5 hover:text-white; }
+  .side-link.active { @apply bg-gradient-to-r from-emerald-600 to-emerald-500 text-white shadow-lg shadow-emerald-950/25; }
+  .field { @apply mt-2 block h-11 w-full rounded-xl border border-slate-200 bg-white px-3.5 text-xs font-medium text-slate-800 shadow-sm outline-none placeholder:text-slate-300 focus:border-emerald-500 focus:ring-2 focus:ring-emerald-100; }
+  .label { @apply block text-[11px] font-semibold text-slate-700; }
+  .select-small { @apply h-9 rounded-lg border border-slate-200 bg-white px-3 text-[10px] font-medium text-slate-600 outline-none; }
+  .search { @apply flex h-9 items-center gap-2 rounded-lg border border-slate-200 bg-slate-50 px-3 text-slate-400; }
+  .search input { @apply w-44 bg-transparent text-[10px] text-slate-700 outline-none placeholder:text-slate-400; }
+}
