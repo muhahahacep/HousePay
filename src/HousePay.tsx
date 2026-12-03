@@ -4,6 +4,7 @@ import type { MyMembership } from './lib/supabase';
 import { fetchBills, fetchSplits, fetchMySplits, createBillWithSplit, deleteBill as dbDeleteBill, resplitBillEqually } from './lib/bills';
 import type { DbBill, DbSplit } from './lib/bills';
 import { supabase as supabaseClient } from './lib/supabase';
+import { createPendingPayment, fetchPayments, confirmPayment as confirmPaymentApi } from './lib/payments';
 
 type Page =
   | 'landing'
@@ -290,7 +291,7 @@ function ReceiptReviewModal({ receipt, close, onConfirm, toast }: { receipt:NonN
     <div className="mt-5 grid grid-cols-2 gap-2"><button onClick={close} className="btn-secondary justify-center">Request Manual Review</button><button disabled={actual<=0} onClick={()=>{onConfirm(actual);toast(`Payment of RM ${actual.toFixed(2)} confirmed`);close()}} className="btn-primary justify-center disabled:opacity-40"><Icon name="check" size={15}/> Confirm Payment</button></div></Modal>;
 }
 
-function Payments({ toast, pending, confirmPayment, records, outstanding, receipt, clearReceipt, qrData, setQrData }: { toast:(x:string)=>void;pending:PendingPayment;confirmPayment:(actual:number)=>void;records:PaymentRecord[];outstanding:number;receipt:ReceiptSubmission;clearReceipt:()=>void;qrData:string|null;setQrData:(q:string|null)=>void }) {
+function Payments({ toast, pending, confirmPayment, records, outstanding, receipt, clearReceipt, qrData, setQrData, pendingPaymentId }: { toast:(x:string)=>void;pending:PendingPayment;confirmPayment:(p:{paymentId:string;actual:number})=>void;records:PaymentRecord[];outstanding:number;receipt:ReceiptSubmission;clearReceipt:()=>void;qrData:string|null;setQrData:(q:string|null)=>void;pendingPaymentId?:string }) {
   const [reviewing,setReviewing]=useState(false);
   const [aiReviewing,setAiReviewing]=useState(false);
   const [actual,setActual]=useState(pending?.amount||100);
@@ -300,8 +301,8 @@ function Payments({ toast, pending, confirmPayment, records, outstanding, receip
     {pending&&pending.source==='FPX'&&<div className="mt-5 flex flex-col justify-between gap-4 rounded-3xl border border-blue-200 bg-gradient-to-r from-blue-50 to-white p-5 sm:flex-row sm:items-center"><div className="flex items-center gap-4"><span className="grid size-11 place-items-center rounded-xl bg-blue-600 text-white"><Icon name="sparkle" size={20}/></span><div><div className="flex items-center gap-2"><p className="text-sm font-bold">FPX transaction ready for verification</p><Status value="Pending Verification"/></div><p className="mt-1 text-[10px] text-slate-500">Aisyah Noor · Expected RM {pending.amount.toFixed(2)} · {pending.categories.join(', ')}</p></div></div><button onClick={()=>{setActual(pending.amount);setReviewing(true)}} className="btn-primary justify-center">Review FPX Payment <Icon name="arrow" size={14}/></button></div>}
     <PaymentHistoryTable records={records}/>
     </div><div className="space-y-5"><QrCard qrData={qrData} setQrData={setQrData} toast={toast}/></div></div>
-    {reviewing&&pending&&<Modal title="FPX Transaction Review" subtitle="Review the simulated FPX response before confirming the transaction." close={()=>setReviewing(false)}><div className="rounded-xl border border-blue-100 bg-blue-50 p-3"><div className="flex items-center justify-between text-[10px] font-semibold text-blue-800"><span className="flex items-center gap-2"><Icon name="sparkle" size={14}/> FPX response received</span><span>Gateway response</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100"><div className="h-full w-[96%] rounded-full bg-blue-600"/></div></div><p className="mt-3 rounded-lg bg-amber-50 p-3 text-[9px] leading-4 text-amber-800"><b>Prototype notice:</b> This is a simulated FPX response. No real banking transaction has been processed. Confirm the details before updating the household record.</p><div className="mt-4 grid gap-4 sm:grid-cols-[.75fr_1.25fr]"><div className="flex min-h-56 flex-col items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><Icon name="bill" size={34}/><p className="mt-2 text-[10px]">Simulated FPX gateway response</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="label">Transaction amount<input type="number" min=".01" step=".01" className="field" value={actual} onChange={e=>setActual(rm(Math.max(0,Number(e.target.value))))}/></label><label className="label">Transaction date<input className="field" defaultValue="19 Mar 2025"/></label><label className="label">Transaction time<input className="field" defaultValue="14:32:08"/></label><label className="label">Reference number<input className="field" defaultValue={pending.reference}/></label><label className="label">Sender name<input className="field" defaultValue="AISYAH NOOR"/></label><label className="label">Recipient name<input className="field" defaultValue="AMIR HAKIM"/></label><label className="label sm:col-span-2">Transaction status<select className="field"><option>Successful</option><option>Incomplete Response — Manual Review</option><option>Potential Duplicate Reference</option></select></label></div></div><div className="mt-4 rounded-2xl bg-slate-950 p-4 text-white"><div className="grid grid-cols-3 gap-3 text-center"><div><p className="text-[9px] text-slate-400">Expected</p><p className="mt-1 text-sm font-bold">RM {pending.amount.toFixed(2)}</p></div><div><p className="text-[9px] text-slate-400">Actual</p><p className="mt-1 text-sm font-bold text-emerald-400">RM {actual.toFixed(2)}</p></div><div><p className="text-[9px] text-slate-400">Difference</p><p className="mt-1 text-sm font-bold">RM {rm(actual-pending.amount).toFixed(2)}</p></div></div></div><div className="mt-4"><p className="text-xs font-semibold">Suggested allocation</p>{Object.entries(pending.allocation).map(([id,value])=><div key={id} className="mt-2 flex justify-between rounded-lg bg-slate-50 p-3 text-[10px]"><span>{id}</span><b>RM {Math.min(value,actual).toFixed(2)}</b></div>)}</div><div className="mt-5 grid grid-cols-2 gap-2"><button onClick={()=>{toast('FPX transaction retained for manual review');setReviewing(false)}} className="btn-secondary justify-center">Request Manual Review</button><button disabled={actual<=0} onClick={()=>{confirmPayment(actual);toast(`Payment of RM ${actual.toFixed(2)} confirmed`);setReviewing(false)}} className="btn-primary justify-center disabled:opacity-40"><Icon name="check" size={15}/> Confirm Transaction</button></div></Modal>}
-    {aiReviewing&&receipt&&<ReceiptReviewModal receipt={receipt} close={()=>setAiReviewing(false)} onConfirm={confirmPayment} toast={toast}/>}
+    {reviewing&&pending&&<Modal title="FPX Transaction Review" subtitle="Review the simulated FPX response before confirming the transaction." close={()=>setReviewing(false)}><div className="rounded-xl border border-blue-100 bg-blue-50 p-3"><div className="flex items-center justify-between text-[10px] font-semibold text-blue-800"><span className="flex items-center gap-2"><Icon name="sparkle" size={14}/> FPX response received</span><span>Gateway response</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-blue-100"><div className="h-full w-[96%] rounded-full bg-blue-600"/></div></div><p className="mt-3 rounded-lg bg-amber-50 p-3 text-[9px] leading-4 text-amber-800"><b>Prototype notice:</b> This is a simulated FPX response. No real banking transaction has been processed. Confirm the details before updating the household record.</p><div className="mt-4 grid gap-4 sm:grid-cols-[.75fr_1.25fr]"><div className="flex min-h-56 flex-col items-center justify-center rounded-2xl bg-slate-100 text-slate-400"><Icon name="bill" size={34}/><p className="mt-2 text-[10px]">Simulated FPX gateway response</p></div><div className="grid gap-3 sm:grid-cols-2"><label className="label">Transaction amount<input type="number" min=".01" step=".01" className="field" value={actual} onChange={e=>setActual(rm(Math.max(0,Number(e.target.value))))}/></label><label className="label">Transaction date<input className="field" defaultValue="19 Mar 2025"/></label><label className="label">Transaction time<input className="field" defaultValue="14:32:08"/></label><label className="label">Reference number<input className="field" defaultValue={pending.reference}/></label><label className="label">Sender name<input className="field" defaultValue="AISYAH NOOR"/></label><label className="label">Recipient name<input className="field" defaultValue="AMIR HAKIM"/></label><label className="label sm:col-span-2">Transaction status<select className="field"><option>Successful</option><option>Incomplete Response — Manual Review</option><option>Potential Duplicate Reference</option></select></label></div></div><div className="mt-4 rounded-2xl bg-slate-950 p-4 text-white"><div className="grid grid-cols-3 gap-3 text-center"><div><p className="text-[9px] text-slate-400">Expected</p><p className="mt-1 text-sm font-bold">RM {pending.amount.toFixed(2)}</p></div><div><p className="text-[9px] text-slate-400">Actual</p><p className="mt-1 text-sm font-bold text-emerald-400">RM {actual.toFixed(2)}</p></div><div><p className="text-[9px] text-slate-400">Difference</p><p className="mt-1 text-sm font-bold">RM {rm(actual-pending.amount).toFixed(2)}</p></div></div></div><div className="mt-4"><p className="text-xs font-semibold">Suggested allocation</p>{Object.entries(pending.allocation).map(([id,value])=><div key={id} className="mt-2 flex justify-between rounded-lg bg-slate-50 p-3 text-[10px]"><span>{id}</span><b>RM {Math.min(value,actual).toFixed(2)}</b></div>)}</div><div className="mt-5 grid grid-cols-2 gap-2"><button onClick={()=>{toast('FPX transaction retained for manual review');setReviewing(false)}} className="btn-secondary justify-center">Request Manual Review</button><button disabled={actual<=0} onClick={()=>{if(pendingPaymentId)confirmPayment({paymentId:pendingPaymentId,actual});setReviewing(false)}} className="btn-primary justify-center disabled:opacity-40"><Icon name="check" size={15}/> Confirm Transaction</button></div></Modal>}
+    {aiReviewing&&receipt&&<ReceiptReviewModal receipt={receipt} close={()=>setAiReviewing(false)} onConfirm={a=>{if(pendingPaymentId)confirmPayment({paymentId:pendingPaymentId,actual:a})}} toast={toast}/>}
   </>;
 }
 
@@ -385,11 +386,11 @@ function PageHead({ title, subtitle, actions }: { title:string;subtitle:string;a
   return <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-2xl font-bold tracking-[-.035em] text-slate-950">{title}</h1><p className="mt-1 text-xs text-slate-500">{subtitle}</p></div>{actions&&<div className="flex flex-wrap gap-2">{actions}</div>}</div>;
 }
 
-function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memberBills, records, pending, submitPayment, openReceipt, confirmPayment, isMemberRole, receipt, clearReceipt, qrData, setQrData, membership, memberCount }: { page:Page;go:(p:Page)=>void;openModal:(x:ModalType)=>void;toast:(x:string)=>void;householdBills:Bill[];deleteBill:(name:string)=>void;memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;submitPayment:(p:NonNullable<PendingPayment>)=>void;openReceipt:(ids:string[])=>void;confirmPayment:(amount:number)=>void;isMemberRole:boolean;receipt:ReceiptSubmission;clearReceipt:()=>void;qrData:string|null;setQrData:(q:string|null)=>void;membership:MyMembership|null;memberCount:number }) {
+function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memberBills, records, pending, submitPayment, openReceipt, confirmPayment, isMemberRole, receipt, clearReceipt, qrData, setQrData, membership, memberCount, pendingDbId }: { page:Page;go:(p:Page)=>void;openModal:(x:ModalType)=>void;toast:(x:string)=>void;householdBills:Bill[];deleteBill:(name:string)=>void;memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;submitPayment:(p:NonNullable<PendingPayment>)=>void;openReceipt:(ids:string[])=>void;confirmPayment:(p:{paymentId:string;actual:number})=>void;isMemberRole:boolean;receipt:ReceiptSubmission;clearReceipt:()=>void;qrData:string|null;setQrData:(q:string|null)=>void;membership:MyMembership|null;memberCount:number;pendingDbId?:string }) {
   const [mobileMore,setMobileMore]=useState(false);
   const isMember=isMemberRole;
   const outstanding=rm(memberBills.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
-  const content = page==='overview'?<Overview openModal={openModal} householdBills={householdBills} go={go} memberBills={memberBills} pending={pending} records={records} memberCount={memberCount}/>:page==='bills'?<Bills openModal={openModal} toast={toast} householdBills={householdBills} deleteBill={deleteBill} editBill={name=>openModal('edit-bill')} memberBills={memberBills}/>:page==='payments'?<Payments toast={toast} pending={pending} confirmPayment={confirmPayment} records={records} outstanding={outstanding} receipt={receipt} clearReceipt={clearReceipt} qrData={qrData} setQrData={setQrData}/>:page==='members'?<Members toast={toast} membership={membership}/>:page==='reports'?<Reports householdBills={householdBills} records={records}/>:page==='notifications'?<Notifications toast={toast}/>:page==='settings'?<Settings/>:page==='myBills'?<MyBills memberBills={memberBills} go={go}/>:page==='payBills'?<PayBills memberBills={memberBills} submitPayment={submitPayment} openReceipt={openReceipt} toast={toast} qrData={qrData}/>:page==='history'?<PaymentHistory records={records} memberOnly/>:<MemberDashboardUpdated memberBills={memberBills} records={records} pending={pending} go={go}/>;
+  const content = page==='overview'?<Overview openModal={openModal} householdBills={householdBills} go={go} memberBills={memberBills} pending={pending} records={records} memberCount={memberCount}/>:page==='bills'?<Bills openModal={openModal} toast={toast} householdBills={householdBills} deleteBill={deleteBill} editBill={name=>openModal('edit-bill')} memberBills={memberBills}/>:page==='payments'?<Payments toast={toast} pending={pending} confirmPayment={confirmPayment} records={records} outstanding={outstanding} receipt={receipt} clearReceipt={clearReceipt} qrData={qrData} setQrData={setQrData} pendingPaymentId={pendingDbId}/>:page==='members'?<Members toast={toast} membership={membership}/>:page==='reports'?<Reports householdBills={householdBills} records={records}/>:page==='notifications'?<Notifications toast={toast}/>:page==='settings'?<Settings/>:page==='myBills'?<MyBills memberBills={memberBills} go={go}/>:page==='payBills'?<PayBills memberBills={memberBills} submitPayment={submitPayment} openReceipt={openReceipt} toast={toast} qrData={qrData}/>:page==='history'?<PaymentHistory records={records} memberOnly/>:<MemberDashboardUpdated memberBills={memberBills} records={records} pending={pending} go={go}/>;
   const moreItems=(isMember?memberNav:nav).filter(x=>isMember?['myBills','history','notifications','settings'].includes(x.id):['members','reports','notifications','settings'].includes(x.id));
   return <div className="min-h-screen bg-[#f7f9fb] text-slate-900">
     <aside className="fixed inset-y-0 left-0 z-40 hidden w-[264px] flex-col border-r border-white/5 bg-[#0b1220] px-4 py-6 text-white lg:flex"><div className="px-2" onClick={()=>go('overview')}><Logo inverse/></div><div className="mt-8 rounded-2xl border border-white/8 bg-gradient-to-br from-white/8 to-white/[.03] p-3.5 shadow-inner"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/10"><Icon name="home" size={18}/></span><div className="min-w-0"><p className="truncate text-xs font-semibold">Rumah Harmoni</p><p className="mt-0.5 text-[9px] text-slate-500">{isMember?'Resident account':'Treasurer account'}</p></div></div></div>
@@ -479,6 +480,7 @@ export default function App() {
   const [confirmingRef,setConfirmingRef]=useState<string|null>(null);
   const [membership,setMembership]=useState<MyMembership|null>(null);
   const [memberCount,setMemberCount]=useState(0);
+  const [pendingDbId,setPendingDbId]=useState<string|undefined>(undefined);
   useEffect(()=>{
     fetchMembership().then(setMembership).catch(()=>setMembership(null));
   },[page]);
@@ -547,59 +549,90 @@ export default function App() {
     setPage(p);window.scrollTo(0,0)
   }
   function toast(message:string){setNotice(message);window.setTimeout(()=>setNotice(''),2600)}
-  function submitPayment(payment:NonNullable<PendingPayment>){
-    setPending(payment);
-    const remaining=rm(memberBills.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
-    setRecords(current=>[{id:payment.reference,date:'19 Mar 2025',categories:payment.categories,amount:payment.amount,allocation:payment.allocation,remaining,status:'Pending Verification',type:payment.type,member:'Aisyah Noor',source:payment.source},...current]);
-    go('member');
+  async function submitPayment(payment:NonNullable<PendingPayment>){
+    if(!membership){toast('Not connected to a household');return}
+    try{
+      // Persist payment + allocations. pending.allocation keys are split ids here
+      // (memberBills ids ARE bill_splits ids since Phase 2).
+      const allocations=Object.entries(payment.allocation).map(([bill_split_id,v])=>({bill_split_id,allocated_amount:rm(v)}));
+      await createPendingPayment(membership.household_id,{
+        amount:payment.amount,source:payment.source==='FPX'?'fpx':'receipt',
+        type:payment.type==='Full'?'full':'partial',bankName:undefined,allocations,
+      });
+      setPending(payment);
+      await refreshFromDb();
+      toast('Payment submitted — awaiting treasurer verification');
+      go('member');
+    }catch(e){console.error('submitPayment failed',e);toast(e instanceof Error?e.message:'Payment failed')}
   }
   // Simulated AI receipt extraction: the member uploads a receipt, AI reads the amount.
   // The extracted value is a hint only — never treated as proof a bank transfer happened.
-  function submitReceipt(fileName:string,amount:number,billIds:string[]){
-    const reference=`RCP-${Date.now().toString().slice(-8)}`;
-    const chosen=memberBills.filter(b=>billIds.includes(b.id)&&b.original>b.paid);
-    const outstanding=rm(chosen.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
-    const claimed=Math.min(rm(amount),outstanding);
-    // Allocate across the member's selected bills, in the order they appear.
-    const allocation:Record<string,number>={};
-    let left=claimed;
-    for(const b of chosen){
-      if(left<=0)break;
-      const balance=rm(b.original-b.paid);
-      if(balance<=0)continue;
-      const applied=Math.min(balance,left);
-      allocation[b.id]=applied;left=rm(left-applied);
-    }
-    const categories=[...new Set(chosen.filter(b=>allocation[b.id]).map(b=>b.category))];
-    setPending({amount:claimed,allocation,categories,type:claimed>=outstanding?'Full':'Partial',reference,source:'Receipt',aiExtracted:claimed});
-    setRecords(current=>[{id:reference,date:'19 Mar 2025',categories,amount:claimed,allocation,remaining:rm(outstanding-claimed),status:'Pending Verification',type:claimed>=outstanding?'Full':'Partial',member:'Aisyah Noor',source:'Receipt'},...current]);
-    setReceipt({fileName,amount:claimed,date:'19 Mar 2025',reference,submittedAt:'Just now',status:'AI Extracted — Awaiting Treasurer Review'});
-    setModal(null);
-    toast('Receipt uploaded — AI extraction complete, awaiting verification');
-    go('payments');
+  async function submitReceipt(fileName:string,amount:number,billIds:string[]){
+    if(!membership){toast('Not connected to a household');return}
+    try{
+      const chosen=memberBills.filter(b=>billIds.includes(b.id)&&b.original>b.paid);
+      const outstanding=rm(chosen.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
+      const claimed=Math.min(rm(amount),outstanding);
+      // Allocate across the member's selected bills, in the order they appear.
+      const allocation:Record<string,number>={};
+      let left=claimed;
+      for(const b of chosen){
+        if(left<=0)break;
+        const balance=rm(b.original-b.paid);
+        if(balance<=0)continue;
+        const applied=Math.min(balance,left);
+        allocation[b.id]=applied;left=rm(left-applied);
+      }
+      const allocations=Object.entries(allocation).map(([bill_split_id,v])=>({bill_split_id,allocated_amount:rm(v)}));
+      await createPendingPayment(membership.household_id,{
+        amount:claimed,source:'receipt',
+        type:claimed>=outstanding?'full':'partial',allocations,
+      });
+      setModal(null);
+      await refreshFromDb();
+      toast('Receipt uploaded — AI extraction complete, awaiting verification');
+      go('payments');
+    }catch(e){console.error('submitReceipt failed',e);toast(e instanceof Error?e.message:'Receipt submission failed')}
   }
-  function confirmPayment(actual:number){
-    if(!pending||confirmingRef===pending.reference)return;
-    setConfirmingRef(pending.reference);
-    // Pure calculation (no mutation inside state updaters — StrictMode runs them twice).
-    let available=rm(Math.max(0,actual));
-    const confirmedAllocation:Record<string,number>={};
-    const updated=memberBills.map(b=>{
-      const requested=rm(Math.max(0,pending.allocation[b.id]||0));
-      const balance=rm(Math.max(0,rm(b.original)-rm(b.paid)));
-      const applied=rm(Math.min(requested,balance,available));
-      available=rm(available-applied);
-      confirmedAllocation[b.id]=applied;
-      return {...b,paid:rm(Math.min(b.original,b.paid+applied))};
-    });
-    setMemberBills(updated);
-    const previous=rm(memberBills.reduce((s,b)=>s+Math.max(0,rm(b.original)-rm(b.paid)),0));
-    const applied=rm(Object.values(confirmedAllocation).reduce((s,v)=>s+v,0));
-    const remaining=rm(Math.max(0,previous-applied));
-    setRecords(current=>current.map((r,i)=>i===0&&r.status==='Pending Verification'?{...r,amount:actual,allocation:confirmedAllocation,remaining,status:remaining===0?'Paid':'Partially Paid',type:remaining===0?'Full':'Partial'}:r));
-    setPending(null);
-    setReceipt(null);
-    setConfirmingRef(null);
+  async function confirmPaymentDb(paymentId:string,actual:number){
+    if(confirmingRef===paymentId)return;
+    setConfirmingRef(paymentId);
+    try{
+      const applied=await confirmPaymentApi(paymentId,actual);
+      await refreshFromDb();
+      setPending(null);
+      setReceipt(null);
+      toast(applied>0?`Payment of RM ${rm(applied).toFixed(2)} confirmed & applied`:'Nothing to apply — moved to manual review');
+    }catch(e){console.error('confirm failed',e);toast(e instanceof Error?e.message:'Confirmation failed')}
+    finally{setConfirmingRef(null)}
+  }
+  /** Reload bills + splits + payments from the database into local state. */
+  async function refreshFromDb(){
+    if(!membership)return;
+    const [dbBills, allSplits, pay] = await Promise.all([
+      fetchBills(membership.household_id),
+      membership.role==='treasurer' ? fetchSplits(membership.household_id) : fetchMySplits(membership.household_id),
+      fetchPayments(membership.household_id),
+    ]);
+    const fmt=(d:string)=>new Date(`${d}T00:00:00`).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+    setHouseholdBills(dbBills.map(b=>({id:b.id,name:b.name,category:b.category,amount:Number(b.amount),due:fmt(b.due_date),progress:b.status==='paid'?100:0,status:b.status==='paid'?'Paid':b.status==='collecting'?'Collecting':'Pending'})));
+    setMemberBills((allSplits as DbSplit[]).map(s=>{
+      const dbBill=dbBills.find(b=>b.id===s.bill_id);
+      return {id:s.id,name:dbBill?.name??'Bill',category:dbBill?.category??'Other Expenses',month:new Date(`${dbBill?.billing_month??'2025-03-01'}T00:00:00`).toLocaleDateString('en-GB',{month:'long',year:'numeric'}),original:Number(s.original_amount),paid:Number(s.paid_amount),due:dbBill?fmt(dbBill.due_date):''};
+    }));
+    setRecords(pay.map(p=>({
+      id:p.reference,date:new Date(p.created_at+'Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}),
+      categories:[p.type==='full'?'Full payment':'Partial payment'],
+      amount:Number(p.amount),allocation:{},remaining:0,
+      status:p.status==='pending_verification'?'Pending Verification':p.status==='paid'?'Paid':p.status==='partially_paid'?'Partially Paid':p.status==='manual_review'?'Manual Review':'Rejected',
+      type:p.type==='full'?'Full':'Partial',member:p.payer?.full_name??'Member',source:p.source==='fpx'?'FPX':'Receipt',
+    })));
+    // Track the DB id of the oldest pending payment (treasurer uses it to confirm).
+    const pend=pay.find(p=>p.status==='pending_verification');
+    setPendingDbId(pend?.id);
+    if(pend){
+      setPending({amount:Number(pend.amount),allocation:{},categories:[pend.type==='full'?'Full payment':'Partial payment'],type:pend.type==='full'?'Full':'Partial',reference:pend.reference,source:pend.source==='fpx'?'FPX':'Receipt'});
+    } else setPending(null);
   }
   const [creatingBill,setCreatingBill]=useState(false);
   async function publishBill(bill:Bill){
@@ -649,5 +682,5 @@ export default function App() {
     setHouseholdBills(current=>current.map(b=>b.name===name?{...b,...patch}:b));
     setMemberBills(current=>current.map(b=>b.name===patch.name?{...b,name:patch.name,category:patch.category||b.category,original:patch.amount?rm(patch.amount/5):b.original,due:patch.due||b.due}:b));
   }
-  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={confirmPayment} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} qrData={qrData} setQrData={setQrData} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership} memberCount={memberCount}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;
+  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={p=>confirmPaymentDb(p.paymentId,p.actual)} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} qrData={qrData} setQrData={setQrData} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership} memberCount={memberCount} pendingDbId={pendingDbId}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;
 }
