@@ -64,11 +64,11 @@ export async function joinHousehold(inviteCode: string): Promise<void> {
   if (!user) throw new Error('Not logged in');
 
   const code = inviteCode.trim().toUpperCase();
+  // RLS blocks direct lookup of households the user doesn't belong to yet,
+  // so the join flow uses a security-definer RPC that only exposes id + name.
   const { data: house, error } = await supabase
-    .from('households')
-    .select('id')
-    .eq('invite_code', code)
-    .maybeSingle();
+    .rpc('find_household_by_code', { p_code: code })
+    .maybeSingle<{ id: string; name: string }>();
   if (error) throw error;
   if (!house) throw new Error('Invalid invitation code. Check with your treasurer.');
 
