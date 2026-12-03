@@ -66,17 +66,29 @@ export async function createPendingPayment(
 
 /** All payments of the household, newest first, with payer names. */
 export async function fetchPayments(householdId: string): Promise<DbPayment[]> {
-  const { data, error } = await supabase
+  const base = () => supabase
     .from('payments')
-    .select('id, reference, amount, type, source, status, payer_id, bank_name, created_at, confirmed_amount, profiles!payments_payer_id_fkey(full_name)')
-
+    .select('id, reference, amount, type, source, status, payer_id, bank_name, created_at, confirmed_amount')
     .eq('household_id', householdId)
     .order('created_at', { ascending: false });
+
+  // Try with the payer-name join first; fall back to a plain select if the
+  // embedded-resource name isn't resolvable (schema/constraint differences).
+  const withName = await supabase
+    .from('payments')
+    .select('id, reference, amount, type, source, status, payer_id, bank_name, created_at, confirmed_amount, payer:profiles(full_name)')
+    .eq('household_id', householdId)
+    .order('created_at', { ascending: false });
+  if (!withName.error) {
+    return (withName.data ?? []).map(p => ({
+      ...p,
+      payer: (p as unknown as { payer?: { full_name: string } }).payer ?? null,
+    })) as DbPayment[];
+  }
+  console.warn('payments join failed, falling back:', withName.error.message);
+  const { data, error } = await base();
   if (error) throw error;
-  return (data ?? []).map(p => ({
-    ...p,
-    payer: (p as unknown as { profiles?: { full_name: string } }).profiles ?? null,
-  })) as DbPayment[];
+  return (data ?? []) as DbPayment[];
 }
 
 /**
