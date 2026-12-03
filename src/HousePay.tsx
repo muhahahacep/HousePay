@@ -1,4 +1,5 @@
 import { FormEvent, ReactNode, useState } from 'react';
+import { signIn, signUp, createHousehold, joinHousehold, fetchMembership } from './lib/auth';
 
 type Page =
   | 'landing'
@@ -165,21 +166,59 @@ function Landing({ go }: { go: (p: Page) => void }) {
 
 function Auth({ page, go }: { page: 'login' | 'register'; go: (p: Page) => void }) {
   const signup = page === 'register';
-  function submit(e: FormEvent) { e.preventDefault(); go(signup ? 'onboarding' : 'overview'); }
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    setErr(''); setBusy(true);
+    try {
+      const form = new FormData(e.currentTarget as HTMLFormElement);
+      if (signup) {
+        await signUp(String(form.get('name')), String(form.get('email')), String(form.get('password')));
+        go('onboarding');
+      } else {
+        await signIn(String(form.get('email')), String(form.get('password')));
+        const membership = await fetchMembership();
+        go(membership ? (membership.role === 'treasurer' ? 'overview' : 'member') : 'onboarding');
+      }
+    } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'Something went wrong'); }
+    finally { setBusy(false); }
+  }
   return <div className="grid min-h-screen bg-slate-50 lg:grid-cols-[1fr_1.05fr]">
     <div className="flex flex-col px-5 py-7 sm:px-12 lg:px-16"><div onClick={() => go('landing')}><Logo/></div><div className="mx-auto my-auto w-full max-w-md py-12"><p className="text-sm font-semibold text-emerald-600">{signup ? 'Get started for free' : 'Welcome back'}</p><h1 className="mt-2 text-3xl font-bold tracking-[-.04em] text-slate-950">{signup ? 'Create your account' : 'Log in to HousePay'}</h1><p className="mt-2 text-sm text-slate-500">{signup ? 'Start managing your shared home in minutes.' : 'Enter your details to access your household.'}</p>
-      <form onSubmit={submit} className="mt-8 space-y-4">{signup&&<label className="block text-xs font-semibold text-slate-700">Full name<input required placeholder="Amir Hakim" className="field"/></label>}<label className="block text-xs font-semibold text-slate-700">Email address<input required type="email" placeholder="you@email.com" className="field"/></label><label className="block text-xs font-semibold text-slate-700">Password<input required type="password" placeholder="••••••••" className="field"/></label>{!signup&&<div className="flex items-center justify-between text-xs"><label className="flex items-center gap-2 text-slate-500"><input type="checkbox" className="accent-emerald-600"/> Remember me</label><button type="button" className="font-semibold text-emerald-600">Forgot password?</button></div>}<button className="mt-2 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/15 hover:bg-emerald-700">{signup?'Create account':'Log in'}</button></form>
+      <form onSubmit={submit} className="mt-8 space-y-4">{signup&&<label className="block text-xs font-semibold text-slate-700">Full name<input name="name" required placeholder="Amir Hakim" className="field"/></label>}<label className="block text-xs font-semibold text-slate-700">Email address<input name="email" required type="email" placeholder="you@email.com" className="field"/></label><label className="block text-xs font-semibold text-slate-700">Password<input name="password" required type="password" placeholder="••••••••" className="field"/></label>{!signup&&<div className="flex items-center justify-between text-xs"><label className="flex items-center gap-2 text-slate-500"><input type="checkbox" className="accent-emerald-600"/> Remember me</label><button type="button" className="font-semibold text-emerald-600">Forgot password?</button></div>}{err&&<p className="rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}<button disabled={busy} className="mt-2 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/15 hover:bg-emerald-700 disabled:opacity-50">{busy?'Please wait…':signup?'Create account':'Log in'}</button></form>
       <p className="mt-6 text-center text-sm text-slate-500">{signup?'Already have an account? ':'New to HousePay? '}<button onClick={() => go(signup?'login':'register')} className="font-semibold text-emerald-600">{signup?'Log in':'Create an account'}</button></p>
     </div></div>
     <div className="relative hidden overflow-hidden bg-slate-950 p-16 text-white lg:flex lg:flex-col lg:justify-between"><div className="absolute -right-24 -top-24 size-96 rounded-full bg-emerald-500/20 blur-3xl"/><div/><div className="relative"><div className="grid size-12 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-400"><Icon name="sparkle" size={25}/></div><blockquote className="mt-7 max-w-xl text-3xl font-semibold leading-[1.35] tracking-[-.03em]">“We stopped arguing about bills in the first month. Everyone knows exactly what they owe and when.”</blockquote><div className="mt-7 flex items-center gap-3"><div className="grid size-10 place-items-center rounded-full bg-emerald-600 text-xs font-bold">AN</div><div><p className="text-sm font-semibold">Aisyah Noor</p><p className="text-xs text-slate-400">Student, Universiti Malaya</p></div></div></div><p className="relative text-xs text-slate-500">Trusted by shared households across Malaysia</p></div>
   </div>;
 }
 
-function Onboarding({ go }: { go: (p: Page) => void }) {
+function Onboarding({ go, onDone }: { go: (p: Page) => void; onDone: (role: 'treasurer' | 'member') => void }) {
   const [mode, setMode] = useState<'choose'|'create'|'join'>('choose');
+  const [err, setErr] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [newCode, setNewCode] = useState('');
+  async function submit(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setErr(''); setBusy(true);
+    try {
+      const form = new FormData(e.currentTarget);
+      if (mode === 'create') {
+        const code = await createHousehold(String(form.get('hname')), String(form.get('haddress')));
+        setNewCode(code);
+        onDone('treasurer');
+        go('overview');
+      } else {
+        await joinHousehold(String(form.get('code')));
+        onDone('member');
+        go('member');
+      }
+    } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'Something went wrong'); }
+    finally { setBusy(false); }
+  }
   return <div className="min-h-screen bg-slate-50 px-5 py-7"><div className="mx-auto max-w-5xl"><div onClick={()=>go('landing')}><Logo/></div><div className="mx-auto mt-20 max-w-2xl text-center"><div className="mx-auto grid size-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-600"><Icon name="home"/></div><h1 className="mt-5 text-3xl font-bold tracking-[-.04em] text-slate-950">{mode==='choose'?'Set up your household':mode==='create'?'Create a new household':'Join your household'}</h1><p className="mt-2 text-sm text-slate-500">{mode==='choose'?'Create a new shared space or join your housemates.':'You can update these details later in settings.'}</p></div>
     {mode==='choose'?<div className="mx-auto mt-10 grid max-w-2xl gap-4 sm:grid-cols-2"><button onClick={()=>setMode('create')} className="group rounded-2xl border-2 border-transparent bg-white p-7 text-left shadow-sm hover:border-emerald-500 hover:shadow-lg"><div className="grid size-11 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><Icon name="plus"/></div><h2 className="mt-5 font-bold text-slate-900">Create a house</h2><p className="mt-2 text-xs leading-5 text-slate-500">Set up a new household and invite your housemates.</p><span className="mt-5 flex items-center gap-1 text-xs font-semibold text-emerald-600">Continue <Icon name="arrow" size={14}/></span></button><button onClick={()=>setMode('join')} className="group rounded-2xl border-2 border-transparent bg-white p-7 text-left shadow-sm hover:border-emerald-500 hover:shadow-lg"><div className="grid size-11 place-items-center rounded-xl bg-blue-50 text-blue-600"><Icon name="users"/></div><h2 className="mt-5 font-bold text-slate-900">Join a house</h2><p className="mt-2 text-xs leading-5 text-slate-500">Use an invite code shared by your house treasurer.</p><span className="mt-5 flex items-center gap-1 text-xs font-semibold text-emerald-600">Continue <Icon name="arrow" size={14}/></span></button></div>
-    :<form onSubmit={(e)=>{e.preventDefault();go(mode==='create'?'overview':'member')}} className="mx-auto mt-9 max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">{mode==='create'?<><label className="label">House name<input required className="field" defaultValue="Rumah Harmoni"/></label><label className="label">House address<textarea required className="field h-24 py-3" defaultValue="12, Jalan Universiti, 50603 Kuala Lumpur"/></label><div className="rounded-xl bg-emerald-50 p-4"><p className="text-xs font-semibold text-emerald-800">Your invitation code will be</p><p className="mt-1 font-mono text-xl font-bold tracking-[.2em] text-emerald-700">HP-8K4M2</p></div></>:<><label className="label">Invitation code<input required className="field text-center font-mono text-lg tracking-[.18em]" placeholder="HP-XXXXX"/></label><p className="rounded-xl bg-blue-50 p-3 text-xs leading-5 text-blue-700">Ask your house treasurer for the unique invitation code.</p></>}<button className="mt-5 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white">{mode==='create'?'Create household':'Join household'}</button><button type="button" onClick={()=>setMode('choose')} className="mt-3 w-full py-2 text-xs font-semibold text-slate-500">Go back</button></form>}</div></div>;
+    :<form onSubmit={submit} className="mx-auto mt-9 max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">{mode==='create'?<><label className="label">House name<input required name="hname" className="field" defaultValue="Rumah Harmoni"/></label><label className="label">House address<textarea required name="haddress" className="field h-24 py-3" defaultValue="12, Jalan Universiti, 50603 Kuala Lumpur"/></label><div className="rounded-xl bg-emerald-50 p-4"><p className="text-xs font-semibold text-emerald-800">{newCode?`Your invitation code is`:'A unique invitation code (HP-XXXXX) will be generated for you'}</p>{newCode&&<p className="mt-1 font-mono text-xl font-bold tracking-[.2em] text-emerald-700">{newCode}</p>}</div></>:<><label className="label">Invitation code<input required name="code" className="field text-center font-mono text-lg tracking-[.18em]" placeholder="HP-XXXXX"/></label><p className="rounded-xl bg-blue-50 p-3 text-xs leading-5 text-blue-700">Ask your house treasurer for the unique invitation code.</p></>}{err&&<p className="mt-3 rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}<button disabled={busy} className="mt-5 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white disabled:opacity-50">{busy?'Please wait…':mode==='create'?'Create household':'Join household'}</button><button type="button" onClick={()=>setMode('choose')} className="mt-3 w-full py-2 text-xs font-semibold text-slate-500">Go back</button></form>}</div></div>;
 }
 
 function StatCard({ label, value, hint, icon, tone = 'emerald' }: { label:string;value:string;hint:string;icon:IconName;tone?:string }) {
@@ -502,5 +541,5 @@ export default function App() {
     setHouseholdBills(current=>current.map(b=>b.name===name?{...b,...patch}:b));
     setMemberBills(current=>current.map(b=>b.name===patch.name?{...b,name:patch.name,category:patch.category||b.category,original:patch.amount?rm(patch.amount/5):b.original,due:patch.due||b.due}:b));
   }
-  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={name=>setHouseholdBills(current=>current.filter(b=>b.name!==name))} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={confirmPayment} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} qrData={qrData} setQrData={setQrData} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;
+  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={name=>setHouseholdBills(current=>current.filter(b=>b.name!==name))} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={confirmPayment} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} qrData={qrData} setQrData={setQrData} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;
 }
