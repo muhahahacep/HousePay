@@ -1,6 +1,8 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { signIn, signUp, createHousehold, joinHousehold, fetchMembership } from './lib/auth';
 import type { MyMembership } from './lib/supabase';
+import { fetchBills, fetchSplits, fetchMySplits, createBillWithSplit, deleteBill as dbDeleteBill } from './lib/bills';
+import type { DbBill, DbSplit } from './lib/bills';
 
 type Page =
   | 'landing'
@@ -23,7 +25,7 @@ type Page =
 const rm = (n: number) => Math.round(n * 100) / 100;
 
 type ModalType = 'bill' | 'scan' | 'edit-bill' | 'receipt';
-type Bill = { name: string; category: string; amount: number; due: string; progress: number; status: string };
+type Bill = { id?: string; name: string; category: string; amount: number; due: string; progress: number; status: string };
 type MemberBill = { id:string; name:string; category:string; month:string; original:number; paid:number; due:string };
 type PaymentRecord = { id:string; date:string; categories:string[]; amount:number; allocation:Record<string,number>; remaining:number; status:string; type:'Full'|'Partial'; member:string; source:'FPX'|'Receipt' };
 type PendingPayment = { amount:number; allocation:Record<string,number>; categories:string[]; type:'Full'|'Partial'; reference:string; source:'FPX'|'Receipt'; aiExtracted?:number } | null;
@@ -462,11 +464,8 @@ export default function App() {
   const [modal,setModal]=useState<ModalType|null>(null);
   const [notice,setNotice]=useState('');
   const [householdBills,setHouseholdBills]=useState<Bill[]>(bills);
-  const [memberBills,setMemberBills]=useState<MemberBill[]>([
-    {id:'rent-mar',name:'March House Rent',category:'House Rent',month:'March 2025',original:200,paid:0,due:'20 Mar 2025'},
-    {id:'electric-mar',name:'TNB Electricity Bill',category:'Electricity Bill',month:'March 2025',original:35,paid:0,due:'22 Mar 2025'},
-    {id:'water-mar',name:'Air Selangor Water Bill',category:'Water Bill',month:'March 2025',original:15,paid:0,due:'24 Mar 2025'},
-  ]);
+  const [memberBills,setMemberBills]=useState<MemberBill[]>([]);
+  const [dbLoaded,setDbLoaded]=useState(false);
   const [records,setRecords]=useState<PaymentRecord[]>([]);
   const [pending,setPending]=useState<PendingPayment>(null);
   const [receipt,setReceipt]=useState<ReceiptSubmission>(null);
@@ -478,6 +477,45 @@ export default function App() {
   useEffect(()=>{
     fetchMembership().then(setMembership).catch(()=>setMembership(null));
   },[page]);
+  // Load real bills + splits from the database whenever membership is known.
+  useEffect(()=>{
+    if(!membership){setDbLoaded(false);return}
+    let alive=true;
+    (async()=>{
+      try{
+        const [dbBills, splits] = await Promise.all([
+          fetchBills(membership.household_id),
+          membership.role==='treasurer' ? fetchSplits(membership.household_id) : fetchMySplits(membership.household_id),
+        ]);
+        if(!alive)return;
+        const fmt=(d:string)=>new Date(`${d}T00:00:00`).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+        setHouseholdBills(dbBills.map(b=>({
+          id:b.id,name:b.name,category:b.category,amount:Number(b.amount),
+          due:fmt(b.due_date),
+          progress:b.status==='paid'?100:0,
+          status:b.status==='paid'?'Paid':b.status==='collecting'?'Collecting':'Pending',
+        })));
+        const nameById=new Map<string,string>();
+        if(membership.role==='treasurer'){
+          for(const s of splits as DbSplit[]) nameById.set(s.user_id,(s.profiles?.full_name)||'Member');
+        }
+        setMemberBills((splits as DbSplit[]).map(s=>{
+          const dbBill=dbBills.find(b=>b.id===s.bill_id);
+          return {
+            id:s.id,
+            name:dbBill?.name??'Bill',
+            category:dbBill?.category??'Other Expenses',
+            month:new Date(`${dbBill?.billing_month??'2025-03-01'}T00:00:00`).toLocaleDateString('en-GB',{month:'long',year:'numeric'}),
+            original:Number(s.original_amount),
+            paid:Number(s.paid_amount),
+            due:dbBill?fmt(dbBill.due_date):'',
+          };
+        }));
+        setDbLoaded(true);
+      }catch(e){console.error('DB load failed',e);setDbLoaded(true)}
+    })();
+    return ()=>{alive=false};
+  },[membership]);
   function go(p:Page){
     if(['member','myBills','payBills','history'].includes(p))setRole('member');
     if(['overview','bills','payments','members','reports'].includes(p))setRole('treasurer');
@@ -538,14 +576,50 @@ export default function App() {
     setReceipt(null);
     setConfirmingRef(null);
   }
-  function publishBill(bill:Bill){
-    setHouseholdBills(current=>[bill,...current]);
-    const id=`${bill.category.toLowerCase().replace(/\s+/g,'-')}-${Date.now()}`;
-    setMemberBills(current=>[{id,name:bill.name,category:bill.category,month:'March 2025',original:rm(bill.amount/5),paid:0,due:bill.due},...current]);
+  async function publishBill(bill:Bill){
+    if(!membership){toast('Not connected to a household');return}
+    try{
+      // BillModal passes a display-formatted due date ("05 Mar 2025"); DB needs ISO.
+      const dueISO=/^\d{4}-\d{2}-\d{2}$/.test(bill.due)?bill.due:(()=>{
+        const [d,mon,y]=bill.due.split(' ');
+        const months=['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'];
+        return `${y}-${String(months.indexOf(mon)+1).padStart(2,'0')}-${d}`;
+      })();
+      const now=new Date();
+      const billingMonth=`${now.getFullYear()}-${String(now.getMonth()+1).padStart(2,'0')}-01`;
+      await createBillWithSplit(membership.household_id,{
+        name:bill.name,category:bill.category,amount:bill.amount,
+        billingMonth,dueDate:dueISO,
+      });
+      toast('Bill created and split automatically');
+      // Reload from DB so every screen reflects the real state.
+      const [dbBills, splits] = await Promise.all([
+        fetchBills(membership.household_id),
+        membership.role==='treasurer' ? fetchSplits(membership.household_id) : fetchMySplits(membership.household_id),
+      ]);
+      const fmt=(d:string)=>new Date(`${d}T00:00:00`).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
+      setHouseholdBills(dbBills.map(b=>({id:b.id,name:b.name,category:b.category,amount:Number(b.amount),due:fmt(b.due_date),progress:b.status==='paid'?100:0,status:b.status==='paid'?'Paid':b.status==='collecting'?'Collecting':'Pending'})));
+      setMemberBills((splits as DbSplit[]).map(s=>{
+        const dbBill=dbBills.find(b=>b.id===s.bill_id);
+        return {id:s.id,name:dbBill?.name??'Bill',category:dbBill?.category??'Other Expenses',month:new Date(`${dbBill?.billing_month??'2025-03-01'}T00:00:00`).toLocaleDateString('en-GB',{month:'long',year:'numeric'}),original:Number(s.original_amount),paid:Number(s.paid_amount),due:dbBill?fmt(dbBill.due_date):''};
+      }));
+    }catch(e){
+      console.error('createBill failed',e);
+      toast(e instanceof Error?e.message:'Failed to create bill');
+    }
+  }
+  async function removeBill(name:string){
+    const target=householdBills.find(b=>b.name===name);
+    setHouseholdBills(current=>current.filter(b=>b.name!==name));
+    if(target?.id){
+      const {error}=await dbDeleteBill(target.id);
+      if(error){console.error('delete failed',error);toast('Failed to delete bill (check console)')}
+      else toast(`${name} deleted`);
+    }
   }
   function updateBill(name:string,patch:Partial<Bill>){
     setHouseholdBills(current=>current.map(b=>b.name===name?{...b,...patch}:b));
     setMemberBills(current=>current.map(b=>b.name===patch.name?{...b,name:patch.name,category:patch.category||b.category,original:patch.amount?rm(patch.amount/5):b.original,due:patch.due||b.due}:b));
   }
-  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={name=>setHouseholdBills(current=>current.filter(b=>b.name!==name))} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={confirmPayment} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} qrData={qrData} setQrData={setQrData} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;
+  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={confirmPayment} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} qrData={qrData} setQrData={setQrData} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;
 }
