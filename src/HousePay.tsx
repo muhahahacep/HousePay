@@ -1,7 +1,7 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
 import { signIn, signUp, createHousehold, joinHousehold, fetchMembership } from './lib/auth';
 import type { MyMembership } from './lib/supabase';
-import { fetchBills, fetchSplits, fetchMySplits, createBillWithSplit, deleteBill as dbDeleteBill } from './lib/bills';
+import { fetchBills, fetchSplits, fetchMySplits, createBillWithSplit, deleteBill as dbDeleteBill, resplitBillEqually } from './lib/bills';
 import type { DbBill, DbSplit } from './lib/bills';
 import { supabase as supabaseClient } from './lib/supabase';
 
@@ -498,6 +498,21 @@ export default function App() {
           membership.role==='treasurer' ? fetchSplits(membership.household_id) : fetchMySplits(membership.household_id),
         ]);
         if(!alive)return;
+        // Backfill: any bill whose splits don't cover all members gets re-split
+        // equally across the current roster (fixes members joining after creation).
+        try{
+          const { count } = await supabaseClient.from('household_members').select('id',{count:'exact'}).eq('household_id',membership.household_id).then(r=>r);
+          const cover=new Map<string,number>();
+          const allSplits = membership.role==='treasurer' ? splits : await fetchSplits(membership.household_id);
+          for(const s of allSplits as DbSplit[]) cover.set(s.bill_id,(cover.get(s.bill_id)??0)+1);
+          const stale=(dbBills as DbBill[]).filter(b=>(cover.get(b.id)??0)!==(count??0));
+          for(const b of stale) await resplitBillEqually(b.id);
+          if(stale.length){
+            const [rb, rs] = await Promise.all([fetchBills(membership.household_id), fetchSplits(membership.household_id)]);
+            dbBills.length=0; dbBills.push(...rb);
+            splits.length=0; splits.push(...(membership.role==='treasurer'?rs:await fetchMySplits(membership.household_id)) as typeof splits);
+          }
+        }catch(be){console.warn('resplit check failed',be)}
         const fmt=(d:string)=>new Date(`${d}T00:00:00`).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'});
         setHouseholdBills(dbBills.map(b=>({
           id:b.id,name:b.name,category:b.category,amount:Number(b.amount),

@@ -116,3 +116,45 @@ export async function createBillWithSplit(
 export function deleteBill(billId: string) {
   return supabase.from('bills').delete().eq('id', billId);
 }
+
+/**
+ * Ensure every current household member has a split for this bill.
+ * Used to backfill members who joined after the bill was created:
+ * the bill total is re-divided equally across ALL current members and
+ * each member's original_amount is updated to the new equal share.
+ * (paid_amount is kept proportional so progress is not lost.)
+ */
+export async function resplitBillEqually(billId: string): Promise<void> {
+  const { data: bill, error: bErr } = await supabase
+    .from('bills').select('id, household_id, amount').eq('id', billId).maybeSingle();
+  if (bErr) throw bErr;
+  if (!bill) throw new Error('Bill not found');
+
+  const { data: members, error: mErr } = await supabase
+    .from('household_members').select('user_id').eq('household_id', bill.household_id);
+  if (mErr) throw mErr;
+  if (!members || members.length === 0) throw new Error('No members in household');
+
+  const total = Number(bill.amount);
+  const n = members.length;
+  const share = rm(total / n);
+  const shares = members.map((m, i) => ({
+    user_id: m.user_id,
+    original_amount: i === n - 1 ? rm(total - share * (n - 1)) : share,
+  }));
+
+  // upsert: update existing splits' original_amount, insert missing ones
+  for (const s of shares) {
+    const { data: existing } = await supabase
+      .from('bill_splits').select('id, paid_amount, original_amount')
+      .eq('bill_id', billId).eq('user_id', s.user_id).maybeSingle();
+    if (existing) {
+      // scale paid_amount to the same proportion of the new original
+      const oldOrig = Number(existing.original_amount) || 1;
+      const newPaid = rm(Number(existing.paid_amount) * (s.original_amount / oldOrig));
+      await supabase.from('bill_splits').update({ original_amount: s.original_amount, paid_amount: newPaid }).eq('id', existing.id);
+    } else {
+      await supabase.from('bill_splits').insert({ bill_id: billId, user_id: s.user_id, original_amount: s.original_amount, paid_amount: 0 });
+    }
+  }
+}
