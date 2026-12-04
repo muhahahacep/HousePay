@@ -101,3 +101,34 @@ export async function fetchMembership(): Promise<MyMembership | null> {
     invite_code: h?.invite_code ?? '',
   };
 }
+
+// ---- Password recovery (frontend task — uses existing Supabase Auth) ----
+
+/** Send a password-reset email. Generic errors only — never reveal whether the account exists. */
+export async function sendPasswordResetEmail(email: string): Promise<void> {
+  const redirectTo = `${window.location.origin}/#reset-password`;
+  const { error } = await supabase.auth.resetPasswordForEmail(email, { redirectTo });
+  if (error) throw error;
+}
+
+/** Called on the reset page after Supabase redirects back with a recovery session. */
+export async function updatePassword(newPassword: string): Promise<void> {
+  const { error } = await supabase.auth.updateUser({ password: newPassword });
+  if (error) throw error;
+}
+
+/** The logged-in user's own profile row (full_name, email, avatar_url) or null. */
+export async function fetchMyProfile(): Promise<{ id: string; full_name: string; email: string; avatar_url: string | null } | null> {
+  const { data: { user } } = await supabase.auth.getUser();
+  if (!user) return null;
+  const { data, error } = await supabase
+    .from('profiles')
+    .select('id, full_name, email, avatar_url')
+    .eq('id', user.id)
+    .maybeSingle();
+  if (error) throw error;
+  if (data) return data as { id: string; full_name: string; email: string; avatar_url: string | null };
+  // Fallback: derive from auth metadata so the UI never shows another user's name.
+  const meta = (user.user_metadata ?? {}) as { full_name?: string };
+  return { id: user.id, full_name: meta.full_name ?? '', email: user.email ?? '', avatar_url: null };
+}

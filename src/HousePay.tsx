@@ -1,5 +1,5 @@
 import { FormEvent, ReactNode, useEffect, useState } from 'react';
-import { signIn, signUp, createHousehold, joinHousehold, fetchMembership } from './lib/auth';
+import { signIn, signUp, signOut, createHousehold, joinHousehold, fetchMembership, sendPasswordResetEmail, updatePassword, fetchMyProfile } from './lib/auth';
 import type { MyMembership } from './lib/supabase';
 import { fetchBills, fetchSplits, fetchMySplits, createBillWithSplit, deleteBill as dbDeleteBill, resplitBillEqually } from './lib/bills';
 import type { DbBill, DbSplit } from './lib/bills';
@@ -12,6 +12,8 @@ type Page =
   | 'landing'
   | 'login'
   | 'register'
+  | 'forgot'
+  | 'reset'
   | 'onboarding'
   | 'overview'
   | 'bills'
@@ -38,7 +40,7 @@ type ReceiptSubmission = { fileName:string; amount:number; date:string; referenc
 type IconName =
   | 'home' | 'bill' | 'card' | 'users' | 'wallet' | 'chart' | 'bell' | 'settings'
   | 'plus' | 'scan' | 'arrow' | 'check' | 'clock' | 'alert' | 'download' | 'upload'
-  | 'search' | 'more' | 'close' | 'sparkle' | 'shield' | 'split' | 'eye' | 'edit'
+  | 'search' | 'more' | 'close' | 'sparkle' | 'shield' | 'split' | 'eye' | 'edit' | 'eyeoff' | 'lock'
   | 'trash' | 'copy' | 'logout' | 'calendar' | 'menu';
 
 function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
@@ -66,6 +68,8 @@ function Icon({ name, size = 20 }: { name: IconName; size?: number }) {
     shield: <><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10Z"/><path d="m9 12 2 2 4-4"/></>,
     split: <><path d="M8 3H5a2 2 0 0 0-2 2v3M16 3h3a2 2 0 0 1 2 2v3M8 21H5a2 2 0 0 1-2-2v-3M16 21h3a2 2 0 0 0 2-2v-3"/><path d="M8 12h8"/></>,
     eye: <><path d="M2 12s3.5-6 10-6 10 6 10 6-3.5 6-10 6S2 12 2 12Z"/><circle cx="12" cy="12" r="2.5"/></>,
+    eyeoff: <><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 10 8 10 8a13.16 13.16 0 0 1-1.67 2.68"/><path d="M6.61 6.61C4.05 8.28 2 12 2 12s3 8 10 8a9.74 9.74 0 0 0 5.39-1.61"/><path d="m2 2 20 20"/><path d="M14.12 14.12a2.5 2.5 0 1 1-4.24-4.24"/></>,
+    lock: <><rect x="4" y="10" width="16" height="11" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/></>,
     edit: <><path d="M12 20h9"/><path d="M16.5 3.5a2.1 2.1 0 0 1 3 3L8 18l-4 1 1-4Z"/></>,
     trash: <><path d="M4 7h16M9 7V4h6v3M7 7l1 14h8l1-14M10 11v6M14 11v6"/></>,
     copy: <><rect x="8" y="8" width="12" height="12" rx="2"/><path d="M16 8V6a2 2 0 0 0-2-2H6a2 2 0 0 0-2 2v8a2 2 0 0 0 2 2h2"/></>,
@@ -180,6 +184,57 @@ function Landing({ go }: { go: (p: Page) => void }) {
         ['shield','Complete transparency','Every bill and payment stays visible and accountable.'],
       ].map(([icon,title,text])=><div key={title} className="rounded-2xl border border-slate-200 bg-white p-7 shadow-sm transition hover:-translate-y-1 hover:shadow-xl"><div className="grid size-11 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><Icon name={icon as IconName}/></div><h3 className="mt-5 text-lg font-bold text-slate-900">{title}</h3><p className="mt-2 text-sm leading-6 text-slate-500">{text}</p></div>)}</div></div></section>
       <section id="how" className="bg-slate-950 px-5 py-20 text-white"><div className="mx-auto max-w-7xl"><div className="grid gap-12 lg:grid-cols-2 lg:items-center"><div><p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-400">Simple by design</p><h2 className="mt-3 max-w-lg text-3xl font-bold tracking-[-.035em] sm:text-4xl">From bill to paid in three easy steps.</h2><div className="mt-9 space-y-7">{[['01','Create your household','Invite housemates with a private code.'],['02','Add and split bills','Scan a bill or add the details manually.'],['03','Track every payment','Track FPX transactions and see who has paid.']].map(([n,t,d])=><div key={n} className="flex gap-4"><span className="grid size-9 shrink-0 place-items-center rounded-full border border-emerald-500/40 bg-emerald-500/10 text-xs font-bold text-emerald-400">{n}</span><div><p className="font-semibold">{t}</p><p className="mt-1 text-sm text-slate-400">{d}</p></div></div>)}</div></div><div id="security" className="rounded-3xl border border-white/10 bg-white/5 p-8"><Icon name="shield" size={38}/><h3 className="mt-6 text-2xl font-bold">Your household data stays private.</h3><p className="mt-3 text-sm leading-6 text-slate-400">Secure household access, transparent records, and role-based controls keep everyone informed without compromising privacy.</p><div className="mt-8 grid grid-cols-2 gap-3">{['Role-based access','FPX payment history','Secure records','Live notifications'].map(x=><div key={x} className="flex items-center gap-2 rounded-xl bg-white/5 p-3 text-xs text-slate-300"><span className="grid size-5 place-items-center rounded-full bg-emerald-500 text-white"><Icon name="check" size={12}/></span>{x}</div>)}</div></div></div></div></section>
+
+      <section id="sdg" className="bg-white px-5 py-20 lg:py-24"><div className="mx-auto max-w-7xl">
+        <div className="text-center">
+          <p className="text-xs font-bold uppercase tracking-[.18em] text-emerald-600">Sustainable Development Goals</p>
+          <h2 className="mt-3 text-3xl font-bold tracking-[-.035em] text-slate-950 sm:text-4xl">Our Commitment to Sustainable Development</h2>
+          <p className="mx-auto mt-4 max-w-2xl text-sm leading-6 text-slate-500">HousePay contributes to the United Nations Sustainable Development Goals by promoting digital innovation, sustainable communities, and responsible household resource management.</p>
+        </div>
+        <div className="mt-12 grid gap-5 md:grid-cols-3">
+          {/* SDG colours and goal numbers follow the official UN SDG guidelines; usage here is for illustration and does not imply UN endorsement. */}
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl">
+            <div className="flex items-center gap-3 px-5 py-4 text-white" style={{background:'#FD6925'}}>
+              <span className="text-2xl font-black tracking-tight">9</span>
+              <div><p className="text-[9px] font-bold uppercase tracking-[.14em] opacity-90">SDG</p><p className="text-xs font-bold leading-tight">Industry, Innovation and Infrastructure</p></div>
+            </div>
+            <div className="p-6">
+              <div className="grid size-11 place-items-center rounded-xl text-white" style={{background:'#FD6925'}}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M4 20h16"/><path d="M6 20V9l6-5 6 5v11"/><path d="M9 20v-6h6v6"/><path d="M12 4v3"/></svg>
+              </div>
+              <h3 className="mt-4 text-lg font-bold text-slate-900">Building digital infrastructure</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-500">HousePay promotes digital innovation through AI-powered bill scanning, intelligent receipt review, and automated household financial management.</p>
+            </div>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl">
+            <div className="flex items-center gap-3 px-5 py-4 text-white" style={{background:'#FD9D24'}}>
+              <span className="text-2xl font-black tracking-tight">11</span>
+              <div><p className="text-[9px] font-bold uppercase tracking-[.14em] opacity-90">SDG</p><p className="text-xs font-bold leading-tight">Sustainable Cities and Communities</p></div>
+            </div>
+            <div className="p-6">
+              <div className="grid size-11 place-items-center rounded-xl text-white" style={{background:'#FD9D24'}}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M3 21h18"/><path d="M6 21V8l6-4 6 4v13"/><path d="M10 21v-4h4v4"/><path d="M10 11h1M13 11h1M10 14h1M13 14h1"/></svg>
+              </div>
+              <h3 className="mt-4 text-lg font-bold text-slate-900">Stronger shared communities</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-500">HousePay supports more organised, transparent, and sustainable shared living communities by simplifying household financial responsibilities.</p>
+            </div>
+          </div>
+          <div className="overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-sm transition hover:-translate-y-1 hover:shadow-xl">
+            <div className="flex items-center gap-3 px-5 py-4 text-white" style={{background:'#BF8B2E'}}>
+              <span className="text-2xl font-black tracking-tight">12</span>
+              <div><p className="text-[9px] font-bold uppercase tracking-[.14em] opacity-90">SDG</p><p className="text-xs font-bold leading-tight">Responsible Consumption and Production</p></div>
+            </div>
+            <div className="p-6">
+              <div className="grid size-11 place-items-center rounded-xl text-white" style={{background:'#BF8B2E'}}>
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M21 8a9 9 0 1 0 2 5"/><path d="M21 3v5h-5"/><path d="M8 12h8"/></svg>
+              </div>
+              <h3 className="mt-4 text-lg font-bold text-slate-900">Responsible utility awareness</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-500">HousePay encourages responsible resource consumption by helping residents monitor household utility expenses and develop greater awareness of their electricity and water usage costs.</p>
+            </div>
+          </div>
+        </div>
+        <p className="mt-8 text-center text-[10px] text-slate-400">SDG icons and colours referenced from the United Nations Sustainable Development Goals for illustration purposes. HousePay is an independent project and is not officially endorsed by the United Nations.</p>
+      </div></section>
     </main>
   </div>;
 }
@@ -206,11 +261,155 @@ function Auth({ page, go }: { page: 'login' | 'register'; go: (p: Page) => void 
   }
   return <div className="grid min-h-screen bg-slate-50 lg:grid-cols-[1fr_1.05fr]">
     <div className="flex flex-col px-5 py-7 sm:px-12 lg:px-16"><div onClick={() => go('landing')}><Logo/></div><div className="mx-auto my-auto w-full max-w-md py-12"><p className="text-sm font-semibold text-emerald-600">{signup ? 'Get started for free' : 'Welcome back'}</p><h1 className="mt-2 text-3xl font-bold tracking-[-.04em] text-slate-950">{signup ? 'Create your account' : 'Log in to HousePay'}</h1><p className="mt-2 text-sm text-slate-500">{signup ? 'Start managing your shared home in minutes.' : 'Enter your details to access your household.'}</p>
-      <form onSubmit={submit} className="mt-8 space-y-4">{signup&&<label className="block text-xs font-semibold text-slate-700">Full name<input name="name" required placeholder="Amir Hakim" className="field"/></label>}<label className="block text-xs font-semibold text-slate-700">Email address<input name="email" required type="email" placeholder="you@email.com" className="field"/></label><label className="block text-xs font-semibold text-slate-700">Password<input name="password" required type="password" placeholder="••••••••" className="field"/></label>{!signup&&<div className="flex items-center justify-between text-xs"><label className="flex items-center gap-2 text-slate-500"><input type="checkbox" className="accent-emerald-600"/> Remember me</label><button type="button" className="font-semibold text-emerald-600">Forgot password?</button></div>}{err&&<p className="rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}<button disabled={busy} className="mt-2 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/15 hover:bg-emerald-700 disabled:opacity-50">{busy?'Please wait…':signup?'Create account':'Log in'}</button></form>
+      <form onSubmit={submit} className="mt-8 space-y-4">{signup&&<label className="block text-xs font-semibold text-slate-700">Full name<input name="name" required placeholder="Amir Hakim" className="field"/></label>}<label className="block text-xs font-semibold text-slate-700">Email address<input name="email" required type="email" placeholder="you@email.com" className="field"/></label><PasswordField name="password" autoComplete={signup?'new-password':'current-password'}/>{!signup&&<div className="flex items-center justify-between text-xs"><label className="flex items-center gap-2 text-slate-500"><input type="checkbox" className="accent-emerald-600"/> Remember me</label><button type="button" onClick={()=>go('forgot')} className="font-semibold text-emerald-600">Forgot password?</button></div>}{err&&<p className="rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}<button disabled={busy} className="mt-2 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/15 hover:bg-emerald-700 disabled:opacity-50">{busy?'Please wait…':signup?'Create account':'Log in'}</button></form>
       <p className="mt-6 text-center text-sm text-slate-500">{signup?'Already have an account? ':'New to HousePay? '}<button onClick={() => go(signup?'login':'register')} className="font-semibold text-emerald-600">{signup?'Log in':'Create an account'}</button></p>
     </div></div>
-    <div className="relative hidden overflow-hidden bg-slate-950 p-16 text-white lg:flex lg:flex-col lg:justify-between"><div className="absolute -right-24 -top-24 size-96 rounded-full bg-emerald-500/20 blur-3xl"/><div/><div className="relative"><div className="grid size-12 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-400"><Icon name="sparkle" size={25}/></div><blockquote className="mt-7 max-w-xl text-3xl font-semibold leading-[1.35] tracking-[-.03em]">“We stopped arguing about bills in the first month. Everyone knows exactly what they owe and when.”</blockquote><div className="mt-7 flex items-center gap-3"><div className="grid size-10 place-items-center rounded-full bg-emerald-600 text-xs font-bold">AN</div><div><p className="text-sm font-semibold">Aisyah Noor</p><p className="text-xs text-slate-400">Student, Universiti Malaya</p></div></div></div><p className="relative text-xs text-slate-500">Trusted by shared households across Malaysia</p></div>
+    <AuthAside/>
   </div>;
+}
+
+
+// Password input with independent show/hide toggle. Never submits the form.
+function PasswordField({ name, placeholder, label, autoComplete, hint, value, onChange }: { name: string; placeholder?: string; label?: string; autoComplete?: string; hint?: string; value?: string; onChange?: (v: string) => void }) {
+  const [show, setShow] = useState(false);
+  return <label className="block text-xs font-semibold text-slate-700">{label || 'Password'}
+    <span className="relative block mt-1">
+      <input name={name} type={show ? 'text' : 'password'} required placeholder={placeholder || '\u2022\u2022\u2022\u2022\u2022\u2022\u2022\u2022'} autoComplete={autoComplete} value={value} onChange={onChange ? e => onChange(e.target.value) : undefined} className="field pr-10" />
+      <button type="button" onClick={() => setShow(v => !v)} aria-label={show ? 'Hide password' : 'Show password'} aria-pressed={show}
+        className="absolute right-2 top-1/2 -translate-y-1/2 grid size-7 place-items-center rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100">
+        <Icon name={show ? 'eyeoff' : 'eye'} size={16} />
+      </button>
+    </span>
+    {hint && <span className="mt-1 block text-[10px] font-normal text-slate-400">{hint}</span>}
+  </label>;
+}
+
+
+function ForgotPassword({ go }: { go: (p: Page) => void }) {
+  const [email, setEmail] = useState('');
+  const [err, setErr] = useState('');
+  const [sent, setSent] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [cooldown, setCooldown] = useState(0);
+  useEffect(() => {
+    if (cooldown <= 0) return;
+    const t = window.setInterval(() => setCooldown(c => c - 1), 1000);
+    return () => window.clearInterval(t);
+  }, [cooldown]);
+  const valid = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email);
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!valid) { setErr('Please enter a valid email address.'); return; }
+    setBusy(true); setErr('');
+    try {
+      await sendPasswordResetEmail(email.trim());
+      setSent(true); setCooldown(60);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Could not send the reset email. Try again.');
+    } finally { setBusy(false); }
+  }
+  return <div className="grid min-h-screen bg-slate-50 lg:grid-cols-[1fr_1.05fr]">
+    <div className="flex flex-col px-5 py-7 sm:px-12 lg:px-16"><div onClick={() => go('landing')}><Logo/></div>
+      <div className="mx-auto my-auto w-full max-w-md py-12">
+        <div className="grid size-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-600"><Icon name="lock"/></div>
+        <p className="mt-5 text-sm font-semibold text-emerald-600">Password recovery</p>
+        <h1 className="mt-2 text-3xl font-bold tracking-[-.04em] text-slate-950">Forgot your password?</h1>
+        <p className="mt-2 text-sm text-slate-500">Enter your registered email and we will send you a secure reset link.</p>
+        {!sent ? <form onSubmit={submit} className="mt-8 space-y-4">
+          <label className="block text-xs font-semibold text-slate-700">Email address
+            <input name="email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@email.com" className="field mt-1"/>
+          </label>
+          {err && <p className="rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}
+          <button disabled={busy || !valid} className="mt-2 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/15 hover:bg-emerald-700 disabled:opacity-50">{busy ? 'Sending reset link...' : 'Send reset link'}</button>
+        </form>
+        : <div className="mt-8 space-y-4">
+          <div className="rounded-2xl border border-emerald-100 bg-emerald-50 p-4 text-xs leading-5 text-emerald-800">
+            <b className="flex items-center gap-2"><Icon name="check" size={14}/> Check your inbox</b>
+            <p className="mt-2">If an account exists for <b>{email}</b>, a password reset link has been sent. The link expires shortly for security.</p>
+          </div>
+          <button disabled={busy || cooldown > 0} onClick={submit} className="btn-secondary w-full justify-center disabled:opacity-50">{cooldown > 0 ? 'Resend available in ' + cooldown + 's' : busy ? 'Sending...' : 'Resend reset email'}</button>
+        </div>}
+        <button onClick={() => go('login')} className="mt-6 w-full py-2 text-center text-xs font-semibold text-slate-500 hover:text-emerald-600">&larr; Back to Login</button>
+      </div></div>
+    <AuthAside/>
+  </div>;
+}
+
+
+function ResetPassword({ go }: { go: (p: Page) => void }) {
+  const [checking, setChecking] = useState(true);
+  const [hasSession, setHasSession] = useState(false);
+  const [p1, setP1] = useState('');
+  const [p2, setP2] = useState('');
+  const [err, setErr] = useState('');
+  const [done, setDone] = useState(false);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    (async () => {
+      for (let i = 0; i < 10; i++) {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session) { setHasSession(true); break; }
+        await new Promise(r => setTimeout(r, 300));
+      }
+      setChecking(false);
+    })();
+  }, []);
+  const rules = [p1.length >= 8, /[A-Za-z]/.test(p1), /\d/.test(p1)];
+  const strong = rules.every(Boolean);
+  const match = p1 === p2 && p2.length > 0;
+  async function submit(e: FormEvent) {
+    e.preventDefault();
+    if (!strong) { setErr('Password must be at least 8 characters with a letter and a number.'); return; }
+    if (!match) { setErr('Passwords do not match.'); return; }
+    setBusy(true); setErr('');
+    try {
+      await updatePassword(p1);
+      setDone(true);
+    } catch (e2) {
+      setErr(e2 instanceof Error ? e2.message : 'Reset failed. The link may have expired.');
+    } finally { setBusy(false); }
+  }
+  return <div className="grid min-h-screen bg-slate-50 lg:grid-cols-[1fr_1.05fr]">
+    <div className="flex flex-col px-5 py-7 sm:px-12 lg:px-16"><div onClick={() => go('landing')}><Logo/></div>
+      <div className="mx-auto my-auto w-full max-w-md py-12">
+        {checking ? <div className="space-y-3 py-12">
+          <div className="h-8 w-2/3 animate-pulse rounded-lg bg-slate-200"/>
+          <div className="h-4 w-full animate-pulse rounded bg-slate-100"/>
+          <div className="h-4 w-4/5 animate-pulse rounded bg-slate-100"/>
+          <p className="text-xs text-slate-400">Verifying your reset link...</p>
+        </div>
+        : done ? <div className="mt-4 space-y-5">
+          <div className="grid size-12 place-items-center rounded-2xl bg-emerald-50 text-emerald-600"><Icon name="check"/></div>
+          <h1 className="text-3xl font-bold tracking-[-.04em] text-slate-950">Password updated</h1>
+          <p className="text-sm text-slate-500">Your password has been changed successfully. You can now log in with your new password.</p>
+          <button onClick={() => go('login')} className="btn-primary w-full justify-center py-3">Go to Login</button>
+        </div>
+        : hasSession ? <div>
+          <p className="text-sm font-semibold text-emerald-600">Secure reset</p>
+          <h1 className="mt-2 text-3xl font-bold tracking-[-.04em] text-slate-950">Set a new password</h1>
+          <form onSubmit={submit} className="mt-8 space-y-4">
+            <PasswordField name="new_password" label="New password" autoComplete="new-password" hint="At least 8 characters, with a letter and a number." value={p1} onChange={setP1}/>
+            <PasswordField name="confirm_password" label="Confirm new password" autoComplete="new-password" value={p2} onChange={setP2}/>
+            {p1 && <div className="flex gap-2 text-[10px]">{['8+ characters','Has a letter','Has a number'].map((t, i) => <span key={t} className={'rounded-full px-2 py-1 font-semibold ' + (rules[i] ? 'bg-emerald-50 text-emerald-700' : 'bg-slate-100 text-slate-400')}>{rules[i] ? '\u2713 ' : ''}{t}</span>)}</div>}
+            {p2 && !match && <p className="rounded-lg bg-amber-50 p-2.5 text-[11px] font-medium text-amber-700">Passwords do not match yet.</p>}
+            {err && <p className="rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}
+            <button disabled={busy || !strong || !match} className="mt-2 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/15 hover:bg-emerald-700 disabled:opacity-50">{busy ? 'Updating password...' : 'Update password'}</button>
+          </form>
+        </div>
+        : <div className="mt-4 space-y-5">
+          <div className="grid size-12 place-items-center rounded-2xl bg-rose-50 text-rose-600"><Icon name="alert"/></div>
+          <h1 className="text-3xl font-bold tracking-[-.04em] text-slate-950">Link invalid or expired</h1>
+          <p className="text-sm leading-6 text-slate-500">This password reset link is invalid or has expired. Request a new one and try again within the time limit.</p>
+          <button onClick={() => go('forgot')} className="btn-primary w-full justify-center py-3">Request a new reset link</button>
+          <button onClick={() => go('login')} className="w-full py-2 text-center text-xs font-semibold text-slate-500 hover:text-emerald-600">Back to Login</button>
+        </div>}
+      </div></div>
+    <AuthAside/>
+  </div>;
+}
+
+function AuthAside() {
+  return <div className="relative hidden overflow-hidden bg-slate-950 p-16 text-white lg:flex lg:flex-col lg:justify-between"><div className="absolute -right-24 -top-24 size-96 rounded-full bg-emerald-500/20 blur-3xl"/><div/><div className="relative"><div className="grid size-12 place-items-center rounded-2xl bg-emerald-500/15 text-emerald-400"><Icon name="sparkle" size={25}/></div><blockquote className="mt-7 max-w-xl text-3xl font-semibold leading-[1.35] tracking-[-.03em]">&ldquo;We stopped arguing about bills in the first month. Everyone knows exactly what they owe and when.&rdquo;</blockquote><div className="mt-7 flex items-center gap-3"><div className="grid size-10 place-items-center rounded-full bg-emerald-600 text-xs font-bold">HP</div><div><p className="text-sm font-semibold">Household treasurer, KL</p><p className="text-xs text-slate-400">HousePay community member</p></div></div></div><p className="relative text-xs text-slate-500">Trusted by shared households across Malaysia</p></div>;
 }
 
 function Onboarding({ go, onDone }: { go: (p: Page) => void; onDone: (role: 'treasurer' | 'member') => void }) {
@@ -236,7 +435,7 @@ function Onboarding({ go, onDone }: { go: (p: Page) => void; onDone: (role: 'tre
     } catch (e2) { setErr(e2 instanceof Error ? e2.message : 'Something went wrong'); }
     finally { setBusy(false); }
   }
-  return <div className="min-h-screen bg-slate-50 px-5 py-7"><div className="mx-auto max-w-5xl"><div onClick={()=>go('landing')}><Logo/></div><div className="mx-auto mt-20 max-w-2xl text-center"><div className="mx-auto grid size-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-600"><Icon name="home"/></div><h1 className="mt-5 text-3xl font-bold tracking-[-.04em] text-slate-950">{mode==='choose'?'Set up your household':mode==='create'?'Create a new household':'Join your household'}</h1><p className="mt-2 text-sm text-slate-500">{mode==='choose'?'Create a new shared space or join your housemates.':'You can update these details later in settings.'}</p></div>
+  return <div className="min-h-screen bg-slate-50 px-5 py-7"><div className="mx-auto max-w-5xl"><div onClick={async()=>{await signOut();go('landing')}} title="Log out"><Logo/></div><div className="mx-auto mt-20 max-w-2xl text-center"><div className="mx-auto grid size-12 place-items-center rounded-2xl bg-emerald-100 text-emerald-600"><Icon name="home"/></div><h1 className="mt-5 text-3xl font-bold tracking-[-.04em] text-slate-950">{mode==='choose'?'Set up your household':mode==='create'?'Create a new household':'Join your household'}</h1><p className="mt-2 text-sm text-slate-500">{mode==='choose'?'Create a new shared space or join your housemates.':'You can update these details later in settings.'}</p></div>
     {mode==='choose'?<div className="mx-auto mt-10 grid max-w-2xl gap-4 sm:grid-cols-2"><button onClick={()=>setMode('create')} className="group rounded-2xl border-2 border-transparent bg-white p-7 text-left shadow-sm hover:border-emerald-500 hover:shadow-lg"><div className="grid size-11 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><Icon name="plus"/></div><h2 className="mt-5 font-bold text-slate-900">Create a house</h2><p className="mt-2 text-xs leading-5 text-slate-500">Set up a new household and invite your housemates.</p><span className="mt-5 flex items-center gap-1 text-xs font-semibold text-emerald-600">Continue <Icon name="arrow" size={14}/></span></button><button onClick={()=>setMode('join')} className="group rounded-2xl border-2 border-transparent bg-white p-7 text-left shadow-sm hover:border-emerald-500 hover:shadow-lg"><div className="grid size-11 place-items-center rounded-xl bg-blue-50 text-blue-600"><Icon name="users"/></div><h2 className="mt-5 font-bold text-slate-900">Join a house</h2><p className="mt-2 text-xs leading-5 text-slate-500">Use an invite code shared by your house treasurer.</p><span className="mt-5 flex items-center gap-1 text-xs font-semibold text-emerald-600">Continue <Icon name="arrow" size={14}/></span></button></div>
     :<form onSubmit={submit} className="mx-auto mt-9 max-w-md rounded-2xl border border-slate-200 bg-white p-6 shadow-sm">{mode==='create'?<><label className="label">House name<input required name="hname" className="field" defaultValue="Rumah Harmoni"/></label><label className="label">House address<textarea required name="haddress" className="field h-24 py-3" defaultValue="12, Jalan Universiti, 50603 Kuala Lumpur"/></label><div className="rounded-xl bg-emerald-50 p-4"><p className="text-xs font-semibold text-emerald-800">{newCode?`Your invitation code is`:'A unique invitation code (HP-XXXXX) will be generated for you'}</p>{newCode&&<p className="mt-1 font-mono text-xl font-bold tracking-[.2em] text-emerald-700">{newCode}</p>}</div></>:<><label className="label">Invitation code<input required name="code" className="field text-center font-mono text-lg tracking-[.18em]" placeholder="HP-XXXXX"/></label><p className="rounded-xl bg-blue-50 p-3 text-xs leading-5 text-blue-700">Ask your house treasurer for the unique invitation code.</p></>}{err&&<p className="mt-3 rounded-lg bg-rose-50 p-2.5 text-[11px] font-medium text-rose-700">{err}</p>}<button disabled={busy} className="mt-5 w-full rounded-xl bg-emerald-600 py-3.5 text-sm font-semibold text-white disabled:opacity-50">{busy?'Please wait…':mode==='create'?'Create household':'Join household'}</button><button type="button" onClick={()=>setMode('choose')} className="mt-3 w-full py-2 text-xs font-semibold text-slate-500">Go back</button></form>}</div></div>;
 }
@@ -246,14 +445,14 @@ function StatCard({ label, value, hint, icon, tone = 'emerald' }: { label:string
   return <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-[0_2px_8px_rgba(15,23,42,.03)]"><div className="flex items-start justify-between"><div><p className="text-xs font-medium text-slate-500">{label}</p><p className="mt-2 text-2xl font-bold tracking-[-.035em] text-slate-900">{value}</p></div><div className={`grid size-10 place-items-center rounded-xl ${colors[tone]}`}><Icon name={icon} size={19}/></div></div><p className="mt-4 text-[11px] text-slate-400">{hint}</p></div>;
 }
 
-function Overview({ openModal, householdBills, go, memberBills, pending, records, memberCount, houseMembers }: { openModal:(x:ModalType)=>void; householdBills:Bill[];go:(p:Page)=>void;memberBills:MemberBill[];pending:PendingPayment;records:PaymentRecord[];memberCount:number;houseMembers:HouseMember[] }) {
+function Overview({ openModal, householdBills, go, memberBills, pending, records, memberCount, houseMembers, firstName }: { openModal:(x:ModalType)=>void; householdBills:Bill[];go:(p:Page)=>void;memberBills:MemberBill[];pending:PendingPayment;records:PaymentRecord[];memberCount:number;houseMembers:HouseMember[];firstName:string }) {
   const totalBilled=rm(householdBills.reduce((s,b)=>s+b.amount,0));
   const collected=rm(memberBills.reduce((s,b)=>s+b.paid,0));
   const outstanding=rm(Math.max(0,memberBills.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0)));
   const collectionPct=totalBilled?Math.min(100,Math.round(collected/totalBilled*100)):0;
-  return <><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p><h1 className="mt-1 text-2xl font-bold tracking-[-.035em] text-slate-950">Good morning, Amir</h1><p className="mt-1 text-xs text-slate-400">Here’s what’s happening at your household.</p></div><div className="flex flex-wrap gap-2"><button onClick={()=>go('payments')} className="btn-secondary">Review Payments</button><button onClick={()=>openModal('scan')} className="btn-secondary"><Icon name="sparkle" size={16}/> AI Scan Bill</button><button onClick={()=>openModal('bill')} className="btn-primary"><Icon name="plus" size={16}/> Add New Bill</button></div></div>
+  return <><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p><h1 className="mt-1 text-2xl font-bold tracking-[-.035em] text-slate-950">{firstName?`Good morning, ${firstName}`:'Welcome back'}</h1><p className="mt-1 text-xs text-slate-400">Here’s what’s happening at your household.</p></div><div className="flex flex-wrap gap-2"><button onClick={()=>go('payments')} className="btn-secondary">Review Payments</button><button onClick={()=>openModal('scan')} className="btn-secondary"><Icon name="sparkle" size={16}/> AI Scan Bill</button><button onClick={()=>openModal('bill')} className="btn-primary"><Icon name="plus" size={16}/> Add New Bill</button></div></div>
     <div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Total Monthly Bills" value={`RM ${totalBilled.toFixed(2)}`} hint={`${householdBills.length} bills this month`} icon="bill"/><StatCard label="Total Payment Collected" value={`RM ${collected.toFixed(2)}`} hint={`${collectionPct}% collection rate`} icon="wallet" tone="blue"/><StatCard label="Total Outstanding Balance" value={`RM ${outstanding.toFixed(2)}`} hint="Across unpaid member balances" icon="clock" tone="amber"/><StatCard label="Total House Members" value={String(memberCount)} hint="From your household roster" icon="users" tone="violet"/></div>
-    {pending&&<button onClick={()=>go('payments')} className="mt-5 flex w-full items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-left"><span className="grid size-10 place-items-center rounded-xl bg-blue-600 text-white"><Icon name="sparkle" size={18}/></span><div className="flex-1"><p className="text-xs font-bold text-blue-950">1 payment pending AI-assisted verification</p><p className="mt-1 text-[10px] text-blue-700">Expected RM {pending.amount.toFixed(2)} from Aisyah Noor</p></div><Icon name="arrow" size={16}/></button>}
+    {pending&&<button onClick={()=>go('payments')} className="mt-5 flex w-full items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4 text-left"><span className="grid size-10 place-items-center rounded-xl bg-blue-600 text-white"><Icon name="sparkle" size={18}/></span><div className="flex-1"><p className="text-xs font-bold text-blue-950">1 payment pending AI-assisted verification</p><p className="mt-1 text-[10px] text-blue-700">Expected RM {pending.amount.toFixed(2)} from a house member</p></div><Icon name="arrow" size={16}/></button>}
     <div className="mt-5 grid gap-5 xl:grid-cols-[1.45fr_.8fr]">
       <div className="card"><div className="flex items-center justify-between"><div><h2 className="section-title">Monthly expenses</h2><p className="section-sub">Household spending over 6 months</p></div><select className="select-small"><option>Last 6 months</option></select></div><div className="mt-8 flex h-56 items-end gap-3 sm:gap-6">{[['Oct',66,48],['Nov',48,35],['Dec',75,55],['Jan',58,43],['Feb',82,62],['Mar',68,49]].map(([m,a,b])=><div key={m} className="flex h-full flex-1 flex-col justify-end"><div className="flex flex-1 items-end justify-center gap-1.5"><span className="w-4 rounded-t-md bg-emerald-500 sm:w-6" style={{height:`${a}%`}}/><span className="w-4 rounded-t-md bg-emerald-100 sm:w-6" style={{height:`${b}%`}}/></div><p className="mt-3 text-center text-[10px] font-medium text-slate-400">{m}</p></div>)}</div><div className="mt-4 flex gap-5 border-t border-slate-100 pt-4 text-[10px] text-slate-500"><span className="flex items-center gap-2"><i className="size-2 rounded-full bg-emerald-500"/>This year</span><span className="flex items-center gap-2"><i className="size-2 rounded-full bg-emerald-100"/>Last year</span></div></div>
       <div className="card"><div><h2 className="section-title">Monthly payment collection</h2><p className="section-sub">March 2025 · confirmed payments only</p></div><div className="mx-auto mt-7 grid size-40 place-items-center rounded-full" style={{background:`conic-gradient(#059669 0 ${collectionPct}%,#e2e8f0 ${collectionPct}%)`}}><div className="grid size-28 place-items-center rounded-full bg-white text-center"><div><p className="text-3xl font-bold text-slate-900">{collectionPct}%</p><p className="text-[10px] text-slate-400">collected</p></div></div></div><div className="mt-7 flex justify-between rounded-xl bg-slate-50 p-4"><div><p className="text-[10px] text-slate-400">Collected</p><p className="mt-1 text-sm font-bold text-emerald-600">RM {collected.toFixed(2)}</p></div><div className="text-right"><p className="text-[10px] text-slate-400">Remaining</p><p className="mt-1 text-sm font-bold text-slate-900">RM {outstanding.toFixed(2)}</p></div></div>{records[0]&&<p className="mt-3 text-center text-[9px] text-slate-400">Latest: RM {records[0].amount.toFixed(2)} · {records[0].status}</p>}</div>
@@ -362,8 +561,8 @@ function PaymentHistoryTable({ records }: { records:PaymentRecord[] }) {
   return <div className="card"><div className="flex flex-wrap gap-2"><select className="select-small"><option>March 2025</option></select><select className="select-small"><option>All bill categories</option></select><select className="select-small"><option>All statuses</option></select><select className="select-small"><option>Full & Partial</option></select></div><div className="mt-4 overflow-x-auto"><table className="min-w-[850px]"><thead><tr><th>Transaction ID</th><th>Date</th><th>Member</th><th>Selected bills</th><th>Amount</th><th>Allocation</th><th>Balance after</th><th>Type</th><th>Source</th><th>Status</th></tr></thead><tbody>{records.map(r=><tr key={r.id}><td className="font-mono font-semibold">{r.id}</td><td>{r.date}</td><td>{r.member}</td><td>{r.categories.join(', ')}</td><td className="font-semibold">RM {r.amount.toFixed(2)}</td><td>{Object.values(r.allocation).map(x=>`RM ${x.toFixed(2)}`).join(' / ')}</td><td>RM {r.remaining.toFixed(2)}</td><td>{r.type}</td><td><span className="inline-flex rounded-full border border-slate-100 bg-slate-50 px-2.5 py-1 text-[10px] font-semibold text-slate-600">{r.source}</span></td><td><Status value={r.status}/></td></tr>)}</tbody></table>{records.length===0&&<p className="py-10 text-center text-xs text-slate-400">No transactions match these filters.</p>}</div></div>;
 }
 
-function PaymentHistory({ records, memberOnly=false }: { records:PaymentRecord[];memberOnly?:boolean }) {
-  const shown=memberOnly?records.filter(r=>r.member==='Aisyah Noor'):records;
+function PaymentHistory({ records, memberOnly=false, memberName='' }: { records:PaymentRecord[];memberOnly?:boolean;memberName?:string }) {
+  const shown=memberOnly?records.filter(r=>r.member===memberName||memberName===''):records;
   return <><PageHead title="Payment History" subtitle={memberOnly?'Your confirmed and pending transactions.':'All household payment transactions.'}/><div className="mt-6"><PaymentHistoryTable records={shown}/></div></>;
 }
 
@@ -387,38 +586,43 @@ function Notifications({ toast }: { toast:(x:string)=>void }) {
   return <><PageHead title="Notifications" subtitle="Keep up with household financial activity." actions={<button onClick={()=>toast('All notifications marked as read')} className="btn-secondary"><Icon name="check" size={15}/> Mark all as read</button>}/><div className="card mt-6 !p-0"><div className="divide-y divide-slate-100">{list.map((x,i)=><div key={x[1]} className={`flex gap-4 p-5 ${i<2?'bg-emerald-50/20':''}`}><div className={`grid size-10 shrink-0 place-items-center rounded-xl ${x[4]==='rose'?'bg-rose-50 text-rose-600':x[4]==='amber'?'bg-amber-50 text-amber-600':x[4]==='blue'?'bg-blue-50 text-blue-600':'bg-emerald-50 text-emerald-600'}`}><Icon name={x[0] as IconName} size={18}/></div><div className="flex-1"><div className="flex items-start justify-between gap-4"><p className="text-sm font-semibold text-slate-800">{x[1]}</p><p className="whitespace-nowrap text-[10px] text-slate-400">{x[3]}</p></div><p className="mt-1 text-xs text-slate-500">{x[2]}</p></div>{i<2&&<span className="mt-1 size-2 rounded-full bg-emerald-500"/>}</div>)}</div></div></>;
 }
 
-function Settings({ toast }: { toast:(x:string)=>void }) {
+function Settings({ toast, profile }: { toast:(x:string)=>void; profile:{ id:string; full_name:string; email:string; avatar_url:string|null }|null }) {
   const [tab,setTab]=useState('Household details');
   return <><PageHead title="Settings" subtitle="Manage your household and account preferences."/><div className="mt-6 grid gap-5 lg:grid-cols-[220px_1fr]"><div className="card h-fit !p-2">{['Household details','Account profile','Notifications','Security'].map((x,i)=><button key={x} onClick={()=>setTab(x)} className={`w-full rounded-lg px-3 py-2.5 text-left text-xs font-medium ${tab===x?'bg-emerald-50 text-emerald-700':'text-slate-500 hover:bg-slate-50'}`}>{x}</button>)}</div><div className="card"><h2 className="section-title">{tab}</h2><p className="section-sub">{tab==='Household details'?'Update your shared home information.':tab==='Account profile'?'Your personal details.':tab==='Notifications'?'Choose what HousePay tells you about.':'Protect your account.'}</p>
     {tab==='Household details'&&<form onSubmit={e=>{e.preventDefault();toast('Household details saved (simulated)')}} className="mt-6 grid gap-4 sm:grid-cols-2"><label className="label">House name<input className="field" defaultValue="Rumah Harmoni"/></label><label className="label">Invitation code<input className="field font-mono" defaultValue="HP-8K4M2" readOnly/></label><label className="label sm:col-span-2">House address<textarea className="field h-24 py-3" defaultValue="12, Jalan Universiti, 50603 Kuala Lumpur"/></label><div className="sm:col-span-2"><button className="btn-primary">Save changes</button></div></form>}
-    {tab==='Account profile'&&<form onSubmit={e=>{e.preventDefault();toast('Profile saved (simulated)')}} className="mt-6 grid gap-4 sm:grid-cols-2"><label className="label">Full name<input className="field" defaultValue="Amir Hakim"/></label><label className="label">Email<input className="field" type="email" defaultValue="amir@housepay.app"/></label><label className="label">Phone number<input className="field" defaultValue="+60 12-345 6789"/></label><div className="sm:col-span-2"><button className="btn-primary">Save changes</button></div></form>}
+    {tab==='Account profile'&&<form onSubmit={e=>{e.preventDefault();toast('Profile saved (simulated)')}} className="mt-6 grid gap-4 sm:grid-cols-2"><label className="label">Full name<input className="field" defaultValue={profile?.full_name||''} placeholder="Your name"/></label><label className="label">Email (from your account)<input className="field" type="email" defaultValue={profile?.email||''} readOnly/></label><label className="label">Phone number<input className="field" defaultValue="+60 12-345 6789"/></label><div className="sm:col-span-2"><button className="btn-primary">Save changes</button></div></form>}
     {tab==='Notifications'&&<div className="mt-6 space-y-3">{[['Bill published','When the treasurer publishes new monthly bills'],['Payment confirmed','When your payment is confirmed or needs review'],['Deadline reminders','Two days before each bill due date']].map(([t,d])=><label key={t} className="flex items-center justify-between rounded-xl border border-slate-200 p-4 text-xs"><span><b className="block">{t}</b><span className="text-[10px] text-slate-400">{d}</span></span><input type="checkbox" defaultChecked className="size-4 accent-emerald-600"/></label>)}</div>}
     {tab==='Security'&&<div className="mt-6 space-y-4"><form onSubmit={e=>{e.preventDefault();toast('Password updated (simulated)')}} className="grid gap-4"><label className="label">Current password<input type="password" required className="field" placeholder="••••••••"/></label><label className="label">New password<input type="password" required className="field" placeholder="••••••••"/></label><div><button className="btn-primary">Update password</button></div></form><p className="rounded-xl bg-blue-50 p-3 text-[10px] leading-4 text-blue-800"><b>Prototype notice:</b> Account changes are simulated. Real authentication is handled by the auth team (Supabase Auth).</p></div>}
   </div></div></>;
 }
 
-function MemberDashboardUpdated({ memberBills, records, pending, go }: { memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;go:(p:Page)=>void }) {
+function MemberDashboardUpdated({ memberBills, records, pending, go, firstName, memberName='' }: { memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;go:(p:Page)=>void;firstName:string;memberName?:string }) {
   const total=rm(memberBills.reduce((s,b)=>s+b.original,0));
   const paid=rm(memberBills.reduce((s,b)=>s+b.paid,0));
   const remaining=Math.max(0,rm(total-paid));
-  return <><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p><h1 className="mt-1 text-2xl font-bold tracking-[-.035em] text-slate-950">Hello, Aisyah</h1><p className="mt-1 text-xs text-slate-400">Your connected bill and payment overview.</p></div><div className="flex flex-wrap gap-2"><button onClick={()=>go('myBills')} className="btn-secondary">View Outstanding</button><button onClick={()=>go('history')} className="btn-secondary">Payment History</button><button onClick={()=>go('payBills')} className="btn-secondary"><Icon name="card" size={15}/> Pay with FPX</button><button onClick={()=>go('payBills')} className="btn-primary"><Icon name="card" size={15}/> Pay Bills</button></div></div><div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Monthly commitment" value={`RM ${total.toFixed(2)}`} hint={`${memberBills.length} bills this month`} icon="bill"/><StatCard label="Total amount paid" value={`RM ${paid.toFixed(2)}`} hint="Confirmed payments only" icon="check" tone="blue"/><StatCard label="Outstanding balance" value={`RM ${remaining.toFixed(2)}`} hint="Updated after confirmation" icon="wallet" tone="amber"/><StatCard label="Unpaid bills" value={`${memberBills.filter(b=>b.paid<b.original).length}`} hint={memberBills.filter(b=>b.paid<b.original).sort((a,b)=>a.due.localeCompare(b.due))[0]?`Next deadline ${memberBills.filter(b=>b.paid<b.original).sort((a,b)=>a.due.localeCompare(b.due))[0].due}`:'All settled'} icon="clock" tone="violet"/></div>{pending&&<div className="mt-5 flex items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4"><span className="grid size-10 place-items-center rounded-xl bg-blue-600 text-white"><Icon name="scan" size={18}/></span><div className="flex-1"><p className="text-xs font-bold text-blue-950">FPX payment pending verification</p><p className="mt-1 text-[10px] text-blue-700">RM {pending.amount.toFixed(2)} initiated through FPX and awaiting confirmation.</p></div><Status value="Pending Verification"/></div>}<div className="mt-5 grid gap-5 xl:grid-cols-[1.25fr_.75fr]"><div className="card"><div className="flex items-center justify-between"><div><h2 className="section-title">Individual bill progress</h2><p className="section-sub">Your share of each bill</p></div><button onClick={()=>go('payBills')} className="link">Pay bills</button></div><div className="mt-4 space-y-4">{memberBills.map(b=>{const pct=b.original?b.paid/b.original*100:0;return <div key={b.id}><div className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-lg bg-emerald-50 text-emerald-600"><Icon name="bill" size={16}/></span><div className="flex-1"><div className="flex justify-between text-xs"><b>{b.name}</b><span>RM {b.paid.toFixed(2)} / RM {b.original.toFixed(2)}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{width:`${pct}%`}}/></div></div><Status value={billStatus(b)}/></div></div>})}{memberBills.length===0&&<p className="py-8 text-center text-xs text-slate-400">No bills assigned to you yet.</p>}</div></div><div className="space-y-5"><div className="card"><h2 className="section-title">Upcoming deadlines</h2><div className="mt-4 space-y-3">{memberBills.filter(b=>b.paid<b.original).slice(0,3).map(b=><div key={b.id} className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-lg bg-orange-50 text-orange-600"><Icon name="calendar" size={16}/></span><div className="flex-1"><p className="text-xs font-semibold">{b.name}</p><p className="text-[10px] text-slate-400">Due {b.due}</p></div><b className="text-xs">RM {(b.original-b.paid).toFixed(2)}</b></div>)}</div></div><div className="card"><div className="flex justify-between"><h2 className="section-title">Recent payments</h2><button onClick={()=>go('history')} className="link">Payment History</button></div>{records.filter(r=>r.member==='Aisyah Noor').slice(0,2).map(r=><div key={r.id} className="mt-4 flex items-center gap-3"><span className="grid size-9 place-items-center rounded-lg bg-emerald-50 text-emerald-600"><Icon name="check" size={15}/></span><div className="flex-1"><p className="text-xs font-semibold">RM {r.amount.toFixed(2)}</p><p className="text-[10px] text-slate-400">{r.date} · {r.type}</p></div><Status value={r.status}/></div>)}</div></div></div></>;}
+  return <><div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><p className="text-sm text-slate-500">{new Date().toLocaleDateString('en-GB',{weekday:'long',day:'numeric',month:'long',year:'numeric'})}</p><h1 className="mt-1 text-2xl font-bold tracking-[-.035em] text-slate-950">{firstName?`Hello, ${firstName}`:'Welcome back'}</h1><p className="mt-1 text-xs text-slate-400">Your connected bill and payment overview.</p></div><div className="flex flex-wrap gap-2"><button onClick={()=>go('myBills')} className="btn-secondary">View Outstanding</button><button onClick={()=>go('history')} className="btn-secondary">Payment History</button><button onClick={()=>go('payBills')} className="btn-secondary"><Icon name="card" size={15}/> Pay with FPX</button><button onClick={()=>go('payBills')} className="btn-primary"><Icon name="card" size={15}/> Pay Bills</button></div></div><div className="mt-6 grid gap-4 sm:grid-cols-2 xl:grid-cols-4"><StatCard label="Monthly commitment" value={`RM ${total.toFixed(2)}`} hint={`${memberBills.length} bills this month`} icon="bill"/><StatCard label="Total amount paid" value={`RM ${paid.toFixed(2)}`} hint="Confirmed payments only" icon="check" tone="blue"/><StatCard label="Outstanding balance" value={`RM ${remaining.toFixed(2)}`} hint="Updated after confirmation" icon="wallet" tone="amber"/><StatCard label="Unpaid bills" value={`${memberBills.filter(b=>b.paid<b.original).length}`} hint={memberBills.filter(b=>b.paid<b.original).sort((a,b)=>a.due.localeCompare(b.due))[0]?`Next deadline ${memberBills.filter(b=>b.paid<b.original).sort((a,b)=>a.due.localeCompare(b.due))[0].due}`:'All settled'} icon="clock" tone="violet"/></div>{pending&&<div className="mt-5 flex items-center gap-4 rounded-2xl border border-blue-200 bg-blue-50 p-4"><span className="grid size-10 place-items-center rounded-xl bg-blue-600 text-white"><Icon name="scan" size={18}/></span><div className="flex-1"><p className="text-xs font-bold text-blue-950">FPX payment pending verification</p><p className="mt-1 text-[10px] text-blue-700">RM {pending.amount.toFixed(2)} initiated through FPX and awaiting confirmation.</p></div><Status value="Pending Verification"/></div>}<div className="mt-5 grid gap-5 xl:grid-cols-[1.25fr_.75fr]"><div className="card"><div className="flex items-center justify-between"><div><h2 className="section-title">Individual bill progress</h2><p className="section-sub">Your share of each bill</p></div><button onClick={()=>go('payBills')} className="link">Pay bills</button></div><div className="mt-4 space-y-4">{memberBills.map(b=>{const pct=b.original?b.paid/b.original*100:0;return <div key={b.id}><div className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-lg bg-emerald-50 text-emerald-600"><Icon name="bill" size={16}/></span><div className="flex-1"><div className="flex justify-between text-xs"><b>{b.name}</b><span>RM {b.paid.toFixed(2)} / RM {b.original.toFixed(2)}</span></div><div className="mt-2 h-1.5 overflow-hidden rounded-full bg-slate-100"><div className="h-full rounded-full bg-emerald-500" style={{width:`${pct}%`}}/></div></div><Status value={billStatus(b)}/></div></div>})}{memberBills.length===0&&<p className="py-8 text-center text-xs text-slate-400">No bills assigned to you yet.</p>}</div></div><div className="space-y-5"><div className="card"><h2 className="section-title">Upcoming deadlines</h2><div className="mt-4 space-y-3">{memberBills.filter(b=>b.paid<b.original).slice(0,3).map(b=><div key={b.id} className="flex items-center gap-3"><span className="grid size-9 place-items-center rounded-lg bg-orange-50 text-orange-600"><Icon name="calendar" size={16}/></span><div className="flex-1"><p className="text-xs font-semibold">{b.name}</p><p className="text-[10px] text-slate-400">Due {b.due}</p></div><b className="text-xs">RM {(b.original-b.paid).toFixed(2)}</b></div>)}</div></div><div className="card"><div className="flex justify-between"><h2 className="section-title">Recent payments</h2><button onClick={()=>go('history')} className="link">Payment History</button></div>{records.filter(r=>r.member===memberName||memberName==='').slice(0,2).map(r=><div key={r.id} className="mt-4 flex items-center gap-3"><span className="grid size-9 place-items-center rounded-lg bg-emerald-50 text-emerald-600"><Icon name="check" size={15}/></span><div className="flex-1"><p className="text-xs font-semibold">RM {r.amount.toFixed(2)}</p><p className="text-[10px] text-slate-400">{r.date} · {r.type}</p></div><Status value={r.status}/></div>)}</div></div></div></>;}
 
 function PageHead({ title, subtitle, actions }: { title:string;subtitle:string;actions?:ReactNode }) {
   return <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-2xl font-bold tracking-[-.035em] text-slate-950">{title}</h1><p className="mt-1 text-xs text-slate-500">{subtitle}</p></div>{actions&&<div className="flex flex-wrap gap-2">{actions}</div>}</div>;
 }
 
-function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memberBills, records, pending, submitPayment, openReceipt, confirmPayment, isMemberRole, receipt, clearReceipt, membership, memberCount, pendingDbId, houseMembers }: { page:Page;go:(p:Page)=>void;openModal:(x:ModalType)=>void;toast:(x:string)=>void;householdBills:Bill[];deleteBill:(name:string)=>void;memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;submitPayment:(p:NonNullable<PendingPayment>)=>void;openReceipt:(ids:string[])=>void;confirmPayment:(p:{paymentId:string;actual:number})=>void;isMemberRole:boolean;receipt:ReceiptSubmission;clearReceipt:()=>void;membership:MyMembership|null;memberCount:number;pendingDbId?:string;houseMembers:HouseMember[] }) {
+function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memberBills, records, pending, submitPayment, openReceipt, confirmPayment, isMemberRole, receipt, clearReceipt, membership, memberCount, pendingDbId, houseMembers, profile, profileLoading }: { page:Page;go:(p:Page)=>void;openModal:(x:ModalType)=>void;toast:(x:string)=>void;householdBills:Bill[];deleteBill:(name:string)=>void;memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;submitPayment:(p:NonNullable<PendingPayment>)=>void;openReceipt:(ids:string[])=>void;confirmPayment:(p:{paymentId:string;actual:number})=>void;isMemberRole:boolean;receipt:ReceiptSubmission;clearReceipt:()=>void;membership:MyMembership|null;memberCount:number;pendingDbId?:string;houseMembers:HouseMember[];profile:{ id:string; full_name:string; email:string; avatar_url:string|null }|null;profileLoading:boolean }) {
   const [mobileMore,setMobileMore]=useState(false);
   const isMember=isMemberRole;
   const outstanding=rm(memberBills.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
-  const content = page==='overview'?<Overview openModal={openModal} householdBills={householdBills} go={go} memberBills={memberBills} pending={pending} records={records} memberCount={memberCount} houseMembers={houseMembers}/>:page==='bills'?<Bills openModal={openModal} toast={toast} householdBills={householdBills} deleteBill={deleteBill} editBill={name=>openModal('edit-bill')} memberBills={memberBills}/>:page==='payments'?<Payments toast={toast} pending={pending} confirmPayment={confirmPayment} records={records} outstanding={outstanding} receipt={receipt} clearReceipt={clearReceipt} pendingPaymentId={pendingDbId}/>:page==='members'?<Members toast={toast} membership={membership} houseMembers={houseMembers}/>:page==='reports'?<Reports householdBills={householdBills} records={records}/>:page==='notifications'?<Notifications toast={toast}/>:page==='settings'?<Settings toast={toast}/>:page==='myBills'?<MyBills memberBills={memberBills} go={go}/>:page==='payBills'?<PayBills memberBills={memberBills} submitPayment={submitPayment} openReceipt={openReceipt} toast={toast}/>:page==='history'?<PaymentHistory records={records} memberOnly/>:<MemberDashboardUpdated memberBills={memberBills} records={records} pending={pending} go={go}/>;  const moreItems=(isMember?memberNav:nav).filter(x=>isMember?['myBills','history','notifications','settings'].includes(x.id):['members','reports','notifications','settings'].includes(x.id));
+  // Real identity from the Supabase session — neutral fallbacks while loading or missing.
+  const fullName=profile?.full_name?.trim()||'';
+  const firstName=fullName?fullName.split(' ')[0]:'';
+  const initials=fullName?fullName.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase():'HP';
+  const roleName=membership?.role==='treasurer'?'House Treasurer':'Resident';
+  const content = page==='overview'?<Overview openModal={openModal} householdBills={householdBills} go={go} memberBills={memberBills} pending={pending} records={records} memberCount={memberCount} houseMembers={houseMembers} firstName={firstName}/>:page==='bills'?<Bills openModal={openModal} toast={toast} householdBills={householdBills} deleteBill={deleteBill} editBill={name=>openModal('edit-bill')} memberBills={memberBills}/>:page==='payments'?<Payments toast={toast} pending={pending} confirmPayment={confirmPayment} records={records} outstanding={outstanding} receipt={receipt} clearReceipt={clearReceipt} pendingPaymentId={pendingDbId}/>:page==='members'?<Members toast={toast} membership={membership} houseMembers={houseMembers}/>:page==='reports'?<Reports householdBills={householdBills} records={records}/>:page==='notifications'?<Notifications toast={toast}/>:page==='settings'?<Settings toast={toast} profile={profile}/>:page==='myBills'?<MyBills memberBills={memberBills} go={go}/>:page==='payBills'?<PayBills memberBills={memberBills} submitPayment={submitPayment} openReceipt={openReceipt} toast={toast}/>:page==='history'?<PaymentHistory records={records} memberOnly memberName={fullName}/>:<MemberDashboardUpdated memberBills={memberBills} records={records} pending={pending} go={go} firstName={firstName} memberName={fullName}/>;  const moreItems=(isMember?memberNav:nav).filter(x=>isMember?['myBills','history','notifications','settings'].includes(x.id):['members','reports','notifications','settings'].includes(x.id));
   return <div className="min-h-screen bg-[#f7f9fb] text-slate-900">
-    <aside className="fixed inset-y-0 left-0 z-40 hidden w-[264px] flex-col border-r border-white/5 bg-[#0b1220] px-4 py-6 text-white lg:flex"><div className="px-2" onClick={()=>go('overview')}><Logo inverse/></div><div className="mt-8 rounded-2xl border border-white/8 bg-gradient-to-br from-white/8 to-white/[.03] p-3.5 shadow-inner"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/10"><Icon name="home" size={18}/></span><div className="min-w-0"><p className="truncate text-xs font-semibold">Rumah Harmoni</p><p className="mt-0.5 text-[9px] text-slate-500">{isMember?'Resident account':'Treasurer account'}</p></div></div></div>
+    <aside className="fixed inset-y-0 left-0 z-40 hidden w-[264px] flex-col border-r border-white/5 bg-[#0b1220] px-4 py-6 text-white lg:flex"><div className="px-2" onClick={()=>go('overview')}><Logo inverse/></div><div className="mt-8 rounded-2xl border border-white/8 bg-gradient-to-br from-white/8 to-white/[.03] p-3.5 shadow-inner"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/10"><Icon name="home" size={18}/></span><div className="min-w-0"><p className="truncate text-xs font-semibold">{membership?.household_name||'My household'}</p><p className="mt-0.5 text-[9px] text-slate-500">{isMember?'Resident account':'Treasurer account'}</p></div></div></div>
       <p className="mb-2 mt-7 px-3 text-[9px] font-semibold uppercase tracking-[.16em] text-slate-600">Workspace</p>
       <nav className="space-y-1">{(isMember?memberNav:nav).map(x=><button key={x.id} onClick={()=>go(x.id)} className={`side-link ${page===x.id?'active':''}`}><Icon name={x.icon} size={17}/>{x.label}{x.id==='notifications'&&<span className="ml-auto grid size-5 place-items-center rounded-full bg-emerald-500 text-[9px] font-bold">2</span>}</button>)}</nav>
-      <div className="mt-auto"><div className="mb-3 rounded-xl bg-emerald-500/10 p-3"><div className="flex items-center justify-between"><p className="text-[10px] font-semibold text-emerald-300">Demo role</p><Icon name="sparkle" size={14}/></div><button onClick={()=>go(isMember?'overview':'member')} className="mt-2 w-full rounded-lg bg-white/10 py-2 text-[10px] font-semibold hover:bg-white/15">Switch to {isMember?'Treasurer':'Resident'}</button></div><div className="flex items-center gap-3 border-t border-white/10 px-2 pt-4"><span className="grid size-9 place-items-center rounded-full bg-emerald-600 text-[10px] font-bold">{isMember?'AN':'AH'}</span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{isMember?'Aisyah Noor':'Amir Hakim'}</p><p className="text-[9px] text-slate-500">{isMember?'Resident':'House Treasurer'}</p></div><button onClick={()=>go('landing')} className="text-slate-500 hover:text-white"><Icon name="logout" size={16}/></button></div></div>
+      <div className="mt-auto"><div className="mb-3 rounded-xl bg-emerald-500/10 p-3"><div className="flex items-center justify-between"><p className="text-[10px] font-semibold text-emerald-300">Demo role</p><Icon name="sparkle" size={14}/></div><button onClick={()=>go(isMember?'overview':'member')} className="mt-2 w-full rounded-lg bg-white/10 py-2 text-[10px] font-semibold hover:bg-white/15">Switch to {isMember?'Treasurer':'Resident'}</button></div><div className="flex items-center gap-3 border-t border-white/10 px-2 pt-4"><span className="grid size-9 place-items-center rounded-full bg-emerald-600 text-[10px] font-bold">{initials}</span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{fullName||'My account'}</p><p className="text-[9px] text-slate-500">{roleName}</p></div><button onClick={async()=>{await signOut();go('landing')}} className="text-slate-500 hover:text-white" title="Log out"><Icon name="logout" size={16}/></button></div></div>
     </aside>
-    <div className="lg:pl-[264px]"><header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/85 px-5 backdrop-blur-xl sm:px-7 lg:px-9"><div className="flex items-center gap-3"><div className="lg:hidden"><Logo/></div><div className="hidden lg:block"><p className="text-xs font-semibold text-slate-700">{isMember?'Resident Portal':'Treasurer Portal'}</p><p className="text-[9px] text-slate-400">Rumah Harmoni</p></div></div><div className="flex items-center gap-2"><button onClick={()=>go('notifications')} className="relative grid size-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 shadow-sm hover:bg-slate-50"><Icon name="bell" size={17}/><i className="absolute right-2 top-2 size-1.5 rounded-full bg-emerald-500"/></button><button onClick={()=>go(isMember?'overview':'member')} className="ml-1 flex items-center gap-2 border-l border-slate-200 pl-3"><span className="grid size-8 place-items-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700">{isMember?'AN':'AH'}</span><span className="hidden text-xs font-semibold sm:block">{isMember?'Aisyah':'Amir'}</span></button></div></header><main className="mx-auto max-w-[1480px] p-5 pb-28 sm:p-7 sm:pb-28 lg:p-10">{content}</main></div>
+    <div className="lg:pl-[264px]"><header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/85 px-5 backdrop-blur-xl sm:px-7 lg:px-9"><div className="flex items-center gap-3"><div className="lg:hidden"><Logo/></div><div className="hidden lg:block"><p className="text-xs font-semibold text-slate-700">{isMember?'Resident Portal':'Treasurer Portal'}</p><p className="text-[9px] text-slate-400">{membership?.household_name||'Household'}</p></div></div><div className="flex items-center gap-2"><button onClick={()=>go('notifications')} className="relative grid size-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 shadow-sm hover:bg-slate-50"><Icon name="bell" size={17}/><i className="absolute right-2 top-2 size-1.5 rounded-full bg-emerald-500"/></button><button onClick={()=>go(isMember?'overview':'member')} className="ml-1 flex items-center gap-2 border-l border-slate-200 pl-3"><span className="grid size-8 place-items-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700">{initials}</span><span className="hidden text-xs font-semibold sm:block">{firstName||'Account'}</span></button></div></header><main className="mx-auto max-w-[1480px] p-5 pb-28 sm:p-7 sm:pb-28 lg:p-10">{content}</main></div>
     <nav className="fixed inset-x-0 bottom-0 z-40 border-t border-slate-200 bg-white/95 px-2 pb-[max(8px,env(safe-area-inset-bottom))] pt-2 shadow-[0_-8px_28px_rgba(15,23,42,.08)] backdrop-blur-xl lg:hidden">
       <div className="mx-auto flex max-w-lg items-end justify-around">{isMember?<><MobileTab active={page==='member'} icon="home" label="Home" onClick={()=>go('member')}/><MobileTab active={page==='myBills'} icon="bill" label="My Bills" onClick={()=>go('myBills')}/><button onClick={()=>go('payBills')} className="-mt-7 grid size-14 place-items-center rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-600/30"><Icon name="card" size={22}/></button><MobileTab active={page==='history'} icon="clock" label="History" onClick={()=>go('history')}/><MobileTab active={mobileMore} icon="menu" label="More" onClick={()=>setMobileMore(true)}/></>:<><MobileTab active={page==='overview'} icon="home" label="Home" onClick={()=>go('overview')}/><MobileTab active={page==='bills'} icon="bill" label="Bills" onClick={()=>go('bills')}/><button onClick={()=>openModal('bill')} className="-mt-7 grid size-14 place-items-center rounded-2xl bg-emerald-600 text-white shadow-lg shadow-emerald-600/30"><Icon name="plus" size={23}/></button><MobileTab active={page==='payments'} icon="card" label="Payments" onClick={()=>go('payments')}/><MobileTab active={mobileMore||moreItems.some(x=>x.id===page)} icon="menu" label="More" onClick={()=>setMobileMore(true)}/></>}</div>
     </nav>
@@ -505,6 +709,42 @@ export default function App() {
   const [memberCount,setMemberCount]=useState(0);
   const [pendingDbId,setPendingDbId]=useState<string|undefined>(undefined);
   const [houseMembers,setHouseMembers]=useState<HouseMember[]>([]);
+  // The authenticated user's own identity, loaded from the Supabase session + profiles table.
+  const [profile,setProfile]=useState<{ id:string; full_name:string; email:string; avatar_url:string|null }|null>(null);
+  const [profileLoading,setProfileLoading]=useState(true);
+  const loadProfile=()=>{
+    setProfileLoading(true);
+    fetchMyProfile().then(setProfile).catch(()=>setProfile(null)).finally(()=>setProfileLoading(false));
+  };
+  // Restore session on first load (refresh keeps you logged in) and react to login/logout.
+  useEffect(()=>{
+    loadProfile();
+    const { data: sub } = supabaseClient.auth.onAuthStateChange((_event, session)=>{
+      if(session){
+        loadProfile();
+        // Session restored on refresh (or INITIAL_EVENT after reload): go straight into the app.
+        setPage(p=>{
+          if(p==='landing'||p==='login'||p==='register'||p==='forgot') {
+            fetchMembership().then(m=>{
+              setMembership(m);
+              if(m) setRole(m.role==='treasurer'?'treasurer':'member');
+              setPage(m ? (m.role==='treasurer'?'overview':'member') : 'onboarding');
+            }).catch(()=>{});
+          }
+          return p;
+        });
+      }
+      else { setProfile(null); setMembership(null); setProfileLoading(false); setPage('landing'); }
+    });
+    return ()=>sub.subscription.unsubscribe();
+  },[]);
+  // Hash routing for the password-reset link that arrives by email (#reset-password).
+  useEffect(()=>{
+    if(window.location.hash.includes('reset-password')) setPage('reset');
+    const onHash=()=>{ if(window.location.hash.includes('reset-password')) setPage('reset'); };
+    window.addEventListener('hashchange',onHash);
+    return ()=>window.removeEventListener('hashchange',onHash);
+  },[]);
   useEffect(()=>{
     fetchMembership().then(setMembership).catch(()=>setMembership(null));
   },[page]);
@@ -716,4 +956,4 @@ export default function App() {
     setHouseholdBills(current=>current.map(b=>b.name===name?{...b,...patch}:b));
     setMemberBills(current=>current.map(b=>b.name===patch.name?{...b,name:patch.name,category:patch.category||b.category,original:patch.amount?rm(patch.amount/5):b.original,due:patch.due||b.due}:b));
   }
-  return <>{page==='landing'?<Landing go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={p=>confirmPaymentDb(p.paymentId,p.actual)} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership} memberCount={memberCount} pendingDbId={pendingDbId} houseMembers={houseMembers}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;}
+  return <>{page==='landing'?<Landing go={go}/>:page==='forgot'?<ForgotPassword go={go}/>:page==='reset'?<ResetPassword go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={p=>confirmPaymentDb(p.paymentId,p.actual)} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership} memberCount={memberCount} pendingDbId={pendingDbId} houseMembers={houseMembers} profile={profile} profileLoading={profileLoading}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;}
