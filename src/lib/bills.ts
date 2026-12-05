@@ -72,19 +72,35 @@ export async function fetchMySplits(householdId: string): Promise<DbSplit[]> {
 export async function createBillWithSplit(
   householdId: string,
   input: { name: string; category: string; amount: number; billingMonth: string; dueDate: string },
+  participantIds?: string[],
 ): Promise<void> {
   const { data: { user } } = await supabase.auth.getUser();
   if (!user) throw new Error('Not logged in');
 
-  const { data: members, error: mErr } = await supabase
-    .from('household_members')
-    .select('user_id')
-    .eq('household_id', householdId);
-  if (mErr) throw mErr;
-  if (!members || members.length === 0) throw new Error('No members in household');
+  // Participants: explicit selection from the Add Bill modal, or the whole roster.
+  let members: { user_id: string }[];
+  if (participantIds && participantIds.length > 0) {
+    // Only members actually in this household may participate (RLS + explicit check).
+    const { data: roster, error: rErr } = await supabase
+      .from('household_members')
+      .select('user_id')
+      .eq('household_id', householdId);
+    if (rErr) throw rErr;
+    const rosterIds = new Set((roster ?? []).map(m => m.user_id));
+    members = participantIds.filter(id => rosterIds.has(id)).map(id => ({ user_id: id }));
+  } else {
+    const { data: roster, error: mErr } = await supabase
+      .from('household_members')
+      .select('user_id')
+      .eq('household_id', householdId);
+    if (mErr) throw mErr;
+    members = roster ?? [];
+  }
+  if (members.length === 0) throw new Error('No participating members selected');
 
+  // Sen-safe equal split: last participant absorbs the rounding remainder so the
+  // parts always sum exactly to the bill total (e.g. RM100 / 3 = 33.34 + 33.33 + 33.33).
   const share = rm(input.amount / members.length);
-  // Last member absorbs rounding remainder so the parts always sum to the total.
   const shares = members.map((m, i) => ({
     user_id: m.user_id,
     original_amount: i === members.length - 1 ? rm(input.amount - share * (members.length - 1)) : share,

@@ -5,6 +5,7 @@ import { fetchBills, fetchSplits, fetchMySplits, createBillWithSplit, deleteBill
 import type { DbBill, DbSplit } from './lib/bills';
 import { supabase as supabaseClient } from './lib/supabase';
 import { createPendingPayment, fetchPayments, confirmPayment as confirmPaymentApi } from './lib/payments';
+import { fetchMyNotifications, markNotificationRead, markAllNotificationsRead, createNotification, type DbNotification } from './lib/notifications';
 import { fetchHouseMembersWithStatus } from './lib/members';
 import type { HouseMember } from './lib/members';
 
@@ -125,14 +126,6 @@ const bills = [
   { name: 'Air Selangor', category: 'Water', amount: 62.3, due: '20 Mar 2025', progress: 60, status: 'Collecting' },
   { name: 'Unifi Internet', category: 'Internet', amount: 129, due: '22 Mar 2025', progress: 40, status: 'Pending' },
   { name: 'Cleaning Supplies', category: 'Household Supplies', amount: 122.3, due: '25 Mar 2025', progress: 20, status: 'Pending' },
-];
-
-const members = [
-  { name: 'Amir Hakim', initials: 'AH', role: 'Treasurer', commitment: 'RM 250.00', status: 'Paid', color: 'bg-emerald-100 text-emerald-700' },
-  { name: 'Aisyah Noor', initials: 'AN', role: 'Resident', commitment: 'RM 250.00', status: 'Paid', color: 'bg-violet-100 text-violet-700' },
-  { name: 'Daniel Lee', initials: 'DL', role: 'Resident', commitment: 'RM 250.00', status: 'Pending', color: 'bg-blue-100 text-blue-700' },
-  { name: 'Farah Izzati', initials: 'FI', role: 'Resident', commitment: 'RM 250.00', status: 'Unpaid', color: 'bg-amber-100 text-amber-700' },
-  { name: 'Kumar Raj', initials: 'KR', role: 'Resident', commitment: 'RM 250.00', status: 'Overdue', color: 'bg-rose-100 text-rose-700' },
 ];
 
 function Status({ value }: { value: string }) {
@@ -581,9 +574,21 @@ function Reports({ householdBills, records }: { householdBills:Bill[];records:Pa
     <div className="card mt-5"><h2 className="section-title">Transaction summary</h2><p className="section-sub">All confirmed and pending payments</p><div className="mt-4 overflow-x-auto"><table className="min-w-[600px]"><thead><tr><th>Reference</th><th>Source</th><th>Type</th><th>Amount</th><th>Balance after</th><th>Status</th></tr></thead><tbody>{records.map(r=><tr key={r.id}><td className="font-mono font-semibold">{r.id}</td><td>{r.source}</td><td>{r.type}</td><td className="font-semibold">RM {r.amount.toFixed(2)}</td><td>RM {r.remaining.toFixed(2)}</td><td><Status value={r.status}/></td></tr>)}</tbody></table>{records.length===0&&<p className="py-10 text-center text-xs text-slate-400">No payment transactions recorded yet.</p>}</div></div></>;
 }
 
-function Notifications({ toast }: { toast:(x:string)=>void }) {
-  const list=[['check','Partial payment confirmed','Your payment of RM100.00 has been confirmed. Your remaining outstanding balance is RM150.00.','Just now','emerald'],['scan','FPX payment pending verification','The simulated FPX response is waiting for Treasurer confirmation.','10 min ago','blue'],['alert','Upcoming payment deadline','Your Water Bill is due on 24 March 2025.','1 hour ago','amber'],['bill','New monthly bill','March household bills have been published.','Yesterday','emerald'],['alert','Manual review required','An FPX response may be duplicated or incomplete and needs manual review.','2 days ago','rose']];
-  return <><PageHead title="Notifications" subtitle="Keep up with household financial activity." actions={<button onClick={()=>toast('All notifications marked as read')} className="btn-secondary"><Icon name="check" size={15}/> Mark all as read</button>}/><div className="card mt-6 !p-0"><div className="divide-y divide-slate-100">{list.map((x,i)=><div key={x[1]} className={`flex gap-4 p-5 ${i<2?'bg-emerald-50/20':''}`}><div className={`grid size-10 shrink-0 place-items-center rounded-xl ${x[4]==='rose'?'bg-rose-50 text-rose-600':x[4]==='amber'?'bg-amber-50 text-amber-600':x[4]==='blue'?'bg-blue-50 text-blue-600':'bg-emerald-50 text-emerald-600'}`}><Icon name={x[0] as IconName} size={18}/></div><div className="flex-1"><div className="flex items-start justify-between gap-4"><p className="text-sm font-semibold text-slate-800">{x[1]}</p><p className="whitespace-nowrap text-[10px] text-slate-400">{x[3]}</p></div><p className="mt-1 text-xs text-slate-500">{x[2]}</p></div>{i<2&&<span className="mt-1 size-2 rounded-full bg-emerald-500"/>}</div>)}</div></div></>;
+function Notifications({ toast, items, onRead, onReadAll }: { toast:(x:string)=>void;items:DbNotification[];onRead:(id:string)=>void;onReadAll:()=>void }) {
+  const [busy,setBusy]=useState(false);
+  const toneFor=(t:DbNotification['type']):'emerald'|'blue'|'amber'|'rose'=>t==='payment_confirmed'?'emerald':t==='payment_pending'||t==='bill_published'?'blue':t==='manual_review'||t==='deadline_reminder'?'amber':'rose';
+  const iconFor=(t:DbNotification['type'])=>t==='payment_confirmed'?'check':t==='bill_published'?'bill':t==='deadline_reminder'?'calendar':t==='manual_review'?'alert':'scan';
+  const ago=(iso:string)=>{const d=(Date.now()-new Date(iso+'Z').getTime())/1000;if(d<60)return'Just now';if(d<3600)return`${Math.floor(d/60)} min ago`;if(d<86400)return`${Math.floor(d/3600)} h ago`;return`${Math.floor(d/86400)} d ago`};
+  const unread=items.filter(x=>!x.is_read).length;
+  return <><PageHead title="Notifications" subtitle="Keep up with household financial activity." actions={<button disabled={busy||unread===0} onClick={async()=>{setBusy(true);try{await onReadAll()}finally{setBusy(false)}}} className="btn-secondary disabled:opacity-40"><Icon name="check" size={15}/> Mark all as read{unread>0?` (${unread})`:''}</button>}/>
+  <div className="card mt-6 !p-0"><div className="divide-y divide-slate-100">
+    {items.length===0&&<p className="py-12 text-center text-xs text-slate-400">No notifications yet. Household activity will appear here.</p>}
+    {items.map(x=><button key={x.id} onClick={()=>{if(!x.is_read)onRead(x.id)}} className={`flex w-full gap-4 p-5 text-left transition ${!x.is_read?'bg-emerald-50/20 hover:bg-emerald-50/40':'hover:bg-slate-50'}`}>
+      <div className={`grid size-10 shrink-0 place-items-center rounded-xl ${toneFor(x.type)==='rose'?'bg-rose-50 text-rose-600':toneFor(x.type)==='amber'?'bg-amber-50 text-amber-600':toneFor(x.type)==='blue'?'bg-blue-50 text-blue-600':'bg-emerald-50 text-emerald-600'}`}><Icon name={iconFor(x.type) as IconName} size={18}/></div>
+      <div className="flex-1"><div className="flex items-start justify-between gap-4"><p className={`text-sm ${x.is_read?'font-medium text-slate-600':'font-semibold text-slate-800'}`}>{x.title}</p><p className="whitespace-nowrap text-[10px] text-slate-400">{ago(x.created_at)}</p></div><p className="mt-1 text-xs text-slate-500">{x.message}</p></div>
+      {!x.is_read&&<span className="mt-1 size-2 rounded-full bg-emerald-500"/>}
+    </button>)}
+  </div></div></>;
 }
 
 function Settings({ toast, profile }: { toast:(x:string)=>void; profile:{ id:string; full_name:string; email:string; avatar_url:string|null }|null }) {
@@ -606,7 +611,7 @@ function PageHead({ title, subtitle, actions }: { title:string;subtitle:string;a
   return <div className="flex flex-col justify-between gap-4 sm:flex-row sm:items-end"><div><h1 className="text-2xl font-bold tracking-[-.035em] text-slate-950">{title}</h1><p className="mt-1 text-xs text-slate-500">{subtitle}</p></div>{actions&&<div className="flex flex-wrap gap-2">{actions}</div>}</div>;
 }
 
-function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memberBills, records, pending, submitPayment, openReceipt, confirmPayment, isMemberRole, receipt, clearReceipt, membership, memberCount, pendingDbId, houseMembers, profile, profileLoading }: { page:Page;go:(p:Page)=>void;openModal:(x:ModalType)=>void;toast:(x:string)=>void;householdBills:Bill[];deleteBill:(name:string)=>void;memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;submitPayment:(p:NonNullable<PendingPayment>)=>void;openReceipt:(ids:string[])=>void;confirmPayment:(p:{paymentId:string;actual:number})=>void;isMemberRole:boolean;receipt:ReceiptSubmission;clearReceipt:()=>void;membership:MyMembership|null;memberCount:number;pendingDbId?:string;houseMembers:HouseMember[];profile:{ id:string; full_name:string; email:string; avatar_url:string|null }|null;profileLoading:boolean }) {
+function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memberBills, records, pending, submitPayment, openReceipt, confirmPayment, isMemberRole, receipt, clearReceipt, membership, memberCount, pendingDbId, houseMembers, profile, profileLoading, notifications, loadNotifications, unreadCount }: { page:Page;go:(p:Page)=>void;openModal:(x:ModalType)=>void;toast:(x:string)=>void;householdBills:Bill[];deleteBill:(name:string)=>void;memberBills:MemberBill[];records:PaymentRecord[];pending:PendingPayment;submitPayment:(p:NonNullable<PendingPayment>)=>void;openReceipt:(ids:string[])=>void;confirmPayment:(p:{paymentId:string;actual:number})=>void;isMemberRole:boolean;receipt:ReceiptSubmission;clearReceipt:()=>void;membership:MyMembership|null;memberCount:number;pendingDbId?:string;houseMembers:HouseMember[];profile:{ id:string; full_name:string; email:string; avatar_url:string|null }|null;profileLoading:boolean;notifications:DbNotification[];loadNotifications:()=>void;unreadCount:number }) {
   const [mobileMore,setMobileMore]=useState(false);
   const isMember=isMemberRole;
   const outstanding=rm(memberBills.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
@@ -615,11 +620,11 @@ function AppShell({ page, go, openModal, toast, householdBills, deleteBill, memb
   const firstName=fullName?fullName.split(' ')[0]:'';
   const initials=fullName?fullName.split(' ').map(w=>w[0]).slice(0,2).join('').toUpperCase():'HP';
   const roleName=membership?.role==='treasurer'?'House Treasurer':'Resident';
-  const content = page==='overview'?<Overview openModal={openModal} householdBills={householdBills} go={go} memberBills={memberBills} pending={pending} records={records} memberCount={memberCount} houseMembers={houseMembers} firstName={firstName}/>:page==='bills'?<Bills openModal={openModal} toast={toast} householdBills={householdBills} deleteBill={deleteBill} editBill={name=>openModal('edit-bill')} memberBills={memberBills}/>:page==='payments'?<Payments toast={toast} pending={pending} confirmPayment={confirmPayment} records={records} outstanding={outstanding} receipt={receipt} clearReceipt={clearReceipt} pendingPaymentId={pendingDbId}/>:page==='members'?<Members toast={toast} membership={membership} houseMembers={houseMembers}/>:page==='reports'?<Reports householdBills={householdBills} records={records}/>:page==='notifications'?<Notifications toast={toast}/>:page==='settings'?<Settings toast={toast} profile={profile}/>:page==='myBills'?<MyBills memberBills={memberBills} go={go}/>:page==='payBills'?<PayBills memberBills={memberBills} submitPayment={submitPayment} openReceipt={openReceipt} toast={toast}/>:page==='history'?<PaymentHistory records={records} memberOnly memberName={fullName}/>:<MemberDashboardUpdated memberBills={memberBills} records={records} pending={pending} go={go} firstName={firstName} memberName={fullName}/>;  const moreItems=(isMember?memberNav:nav).filter(x=>isMember?['myBills','history','notifications','settings'].includes(x.id):['members','reports','notifications','settings'].includes(x.id));
+  const content = page==='overview'?<Overview openModal={openModal} householdBills={householdBills} go={go} memberBills={memberBills} pending={pending} records={records} memberCount={memberCount} houseMembers={houseMembers} firstName={firstName}/>:page==='bills'?<Bills openModal={openModal} toast={toast} householdBills={householdBills} deleteBill={deleteBill} editBill={name=>openModal('edit-bill')} memberBills={memberBills}/>:page==='payments'?<Payments toast={toast} pending={pending} confirmPayment={confirmPayment} records={records} outstanding={outstanding} receipt={receipt} clearReceipt={clearReceipt} pendingPaymentId={pendingDbId}/>:page==='members'?<Members toast={toast} membership={membership} houseMembers={houseMembers}/>:page==='reports'?<Reports householdBills={householdBills} records={records}/>:page==='notifications'?<Notifications toast={toast} items={notifications} onRead={async id=>{try{await markNotificationRead(id);loadNotifications()}catch(e){toast('Could not update notification')}}} onReadAll={async()=>{try{await markAllNotificationsRead();loadNotifications();toast('All notifications marked as read')}catch(e){toast('Could not update notifications')}}}/>:page==='settings'?<Settings toast={toast} profile={profile}/>:page==='myBills'?<MyBills memberBills={memberBills} go={go}/>:page==='payBills'?<PayBills memberBills={memberBills} submitPayment={submitPayment} openReceipt={openReceipt} toast={toast}/>:page==='history'?<PaymentHistory records={records} memberOnly memberName={fullName}/>:<MemberDashboardUpdated memberBills={memberBills} records={records} pending={pending} go={go} firstName={firstName} memberName={fullName}/>;  const moreItems=(isMember?memberNav:nav).filter(x=>isMember?['myBills','history','notifications','settings'].includes(x.id):['members','reports','notifications','settings'].includes(x.id));
   return <div className="min-h-screen bg-[#f7f9fb] text-slate-900">
     <aside className="fixed inset-y-0 left-0 z-40 hidden w-[264px] flex-col border-r border-white/5 bg-[#0b1220] px-4 py-6 text-white lg:flex"><div className="px-2" onClick={()=>go('overview')}><Logo inverse/></div><div className="mt-8 rounded-2xl border border-white/8 bg-gradient-to-br from-white/8 to-white/[.03] p-3.5 shadow-inner"><div className="flex items-center gap-3"><span className="grid size-10 place-items-center rounded-xl bg-emerald-500/15 text-emerald-400 ring-1 ring-emerald-400/10"><Icon name="home" size={18}/></span><div className="min-w-0"><p className="truncate text-xs font-semibold">{membership?.household_name||'My household'}</p><p className="mt-0.5 text-[9px] text-slate-500">{isMember?'Resident account':'Treasurer account'}</p></div></div></div>
       <p className="mb-2 mt-7 px-3 text-[9px] font-semibold uppercase tracking-[.16em] text-slate-600">Workspace</p>
-      <nav className="space-y-1">{(isMember?memberNav:nav).map(x=><button key={x.id} onClick={()=>go(x.id)} className={`side-link ${page===x.id?'active':''}`}><Icon name={x.icon} size={17}/>{x.label}{x.id==='notifications'&&<span className="ml-auto grid size-5 place-items-center rounded-full bg-emerald-500 text-[9px] font-bold">2</span>}</button>)}</nav>
+      <nav className="space-y-1">{(isMember?memberNav:nav).map(x=><button key={x.id} onClick={()=>go(x.id)} className={`side-link ${page===x.id?'active':''}`}><Icon name={x.icon} size={17}/>{x.label}{x.id==='notifications'&&unreadCount>0&&<span className="ml-auto grid size-5 place-items-center rounded-full bg-emerald-500 text-[9px] font-bold">{unreadCount>9?'9+':unreadCount}</span>}</button>)}</nav>
       <div className="mt-auto"><div className="mb-3 rounded-xl bg-emerald-500/10 p-3"><div className="flex items-center justify-between"><p className="text-[10px] font-semibold text-emerald-300">Demo role</p><Icon name="sparkle" size={14}/></div><button onClick={()=>go(isMember?'overview':'member')} className="mt-2 w-full rounded-lg bg-white/10 py-2 text-[10px] font-semibold hover:bg-white/15">Switch to {isMember?'Treasurer':'Resident'}</button></div><div className="flex items-center gap-3 border-t border-white/10 px-2 pt-4"><span className="grid size-9 place-items-center rounded-full bg-emerald-600 text-[10px] font-bold">{initials}</span><div className="min-w-0 flex-1"><p className="truncate text-xs font-semibold">{fullName||'My account'}</p><p className="text-[9px] text-slate-500">{roleName}</p></div><button onClick={async()=>{await signOut();go('landing')}} className="text-slate-500 hover:text-white" title="Log out"><Icon name="logout" size={16}/></button></div></div>
     </aside>
     <div className="lg:pl-[264px]"><header className="sticky top-0 z-20 flex h-16 items-center justify-between border-b border-slate-200/80 bg-white/85 px-5 backdrop-blur-xl sm:px-7 lg:px-9"><div className="flex items-center gap-3"><div className="lg:hidden"><Logo/></div><div className="hidden lg:block"><p className="text-xs font-semibold text-slate-700">{isMember?'Resident Portal':'Treasurer Portal'}</p><p className="text-[9px] text-slate-400">{membership?.household_name||'Household'}</p></div></div><div className="flex items-center gap-2"><button onClick={()=>go('notifications')} className="relative grid size-9 place-items-center rounded-xl border border-slate-200 bg-white text-slate-500 shadow-sm hover:bg-slate-50"><Icon name="bell" size={17}/><i className="absolute right-2 top-2 size-1.5 rounded-full bg-emerald-500"/></button><button onClick={()=>go(isMember?'overview':'member')} className="ml-1 flex items-center gap-2 border-l border-slate-200 pl-3"><span className="grid size-8 place-items-center rounded-full bg-emerald-100 text-[10px] font-bold text-emerald-700">{initials}</span><span className="hidden text-xs font-semibold sm:block">{firstName||'Account'}</span></button></div></header><main className="mx-auto max-w-[1480px] p-5 pb-28 sm:p-7 sm:pb-28 lg:p-10">{content}</main></div>
@@ -634,11 +639,16 @@ function MobileTab({ icon,label,onClick,active=false }:{icon:IconName;label:stri
   return <button onClick={onClick} className={`flex w-16 flex-col items-center gap-1 py-1 text-[9px] font-medium ${active?'text-emerald-600':'text-slate-400'}`}><Icon name={icon} size={19}/><span>{label}</span></button>;
 }
 
-function BillModal({ type, close, toast, onCreate, onUpdate, householdBills, submitReceipt, receiptBillIds }: { type:ModalType;close:()=>void;toast:(x:string)=>void;onCreate:(bill:Bill)=>void;onUpdate:(name:string,patch:Partial<Bill>)=>void;householdBills:Bill[];submitReceipt:(fileName:string,amount:number,billIds:string[])=>void;receiptBillIds:string[] }) {
+// Bridge between the Add Bill form (uncontrolled inputs) and publishBill for custom splits.
+let pendingCustomShares: Record<string, number> | null = null;
+
+function BillModal({ type, close, toast, onCreate, onUpdate, householdBills, submitReceipt, receiptBillIds, houseMembers, creatingBill }: { type:ModalType;close:()=>void;toast:(x:string)=>void;onCreate:(bill:Bill,participantIds:string[])=>void;onUpdate:(name:string,patch:Partial<Bill>)=>void;householdBills:Bill[];submitReceipt:(fileName:string,amount:number,billIds:string[])=>void;receiptBillIds:string[];houseMembers:HouseMember[];creatingBill:boolean }) {
   const editing=type==='edit-bill'?householdBills[0]:null;
   const [scanned,setScanned]=useState(false);
   const [split,setSplit]=useState<'equal'|'custom'>('equal');
   const [amount,setAmount]=useState(250);
+  const [participants,setParticipants]=useState<string[]>(houseMembers.map(m=>m.user_id));
+  const [customShares,setCustomShares]=useState<Record<string,number>>({});
   const [editingName,setEditingName]=useState('');
   const [editTarget,setEditTarget]=useState<string|null>(null);
   const [editAmount,setEditAmount]=useState(0);
@@ -672,19 +682,26 @@ function BillModal({ type, close, toast, onCreate, onUpdate, householdBills, sub
     <p className="mt-3 text-center text-[9px] leading-4 text-slate-400">AI extraction is a simulation and is not proof of an actual bank transfer. The Treasurer must confirm the money received.</p>
   </Modal>;
 
-  if(type==='scan') return <Modal title="AI Bill Scanner" subtitle="Let AI extract the details from your bill." close={close}><div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 p-8 text-center"><div className="mx-auto grid size-12 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><Icon name={scanned?'check':'scan'} size={23}/></div><p className="mt-4 text-sm font-semibold">{scanned?'Bill scanned successfully':'Drop your bill here'}</p><p className="mt-1 text-[10px] text-slate-400">PNG, JPG or PDF up to 10MB</p><button onClick={()=>setScanned(true)} className="btn-secondary mt-4"><Icon name="upload" size={14}/>{scanned?'Scan another':'Choose file'}</button></div>{scanned&&<div className="mt-5"><div className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-[10px] font-medium text-emerald-700"><Icon name="sparkle" size={14}/> Simulated AI extracted the following information with 98% confidence.</div><div className="grid gap-3 sm:grid-cols-2"><label className="label">Bill provider<input className="field" defaultValue="Tenaga Nasional Berhad"/></label><label className="label">Category<select className="field"><option>Electricity</option></select></label><label className="label">Total amount<input className="field" defaultValue="RM 186.40"/></label><label className="label">Billing date<input className="field" defaultValue="01 Mar 2025"/></label><label className="label sm:col-span-2">Payment due date<input className="field" defaultValue="18 Mar 2025"/></label></div><button onClick={()=>{onCreate({name:'TNB Electricity – Scanned',category:'Electricity',amount:186.4,due:'18 Mar 2025',progress:0,status:'Pending'});toast('Scanned bill saved and split');close()}} className="btn-primary mt-5 w-full justify-center">Review & save bill</button></div>}</Modal>;
+  if(type==='scan') return <Modal title="AI Bill Scanner" subtitle="Let AI extract the details from your bill." close={close}><div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 p-8 text-center"><div className="mx-auto grid size-12 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><Icon name={scanned?'check':'scan'} size={23}/></div><p className="mt-4 text-sm font-semibold">{scanned?'Bill scanned successfully':'Drop your bill here'}</p><p className="mt-1 text-[10px] text-slate-400">PNG, JPG or PDF up to 10MB</p><button onClick={()=>setScanned(true)} className="btn-secondary mt-4"><Icon name="upload" size={14}/>{scanned?'Scan another':'Choose file'}</button></div>{scanned&&<div className="mt-5"><div className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-[10px] font-medium text-emerald-700"><Icon name="sparkle" size={14}/> Simulated AI extracted the following information with 98% confidence.</div><div className="grid gap-3 sm:grid-cols-2"><label className="label">Bill provider<input className="field" defaultValue="Tenaga Nasional Berhad"/></label><label className="label">Category<select className="field"><option>Electricity</option></select></label><label className="label">Total amount<input className="field" defaultValue="RM 186.40"/></label><label className="label">Billing date<input className="field" defaultValue="01 Mar 2025"/></label><label className="label sm:col-span-2">Payment due date<input className="field" defaultValue="18 Mar 2025"/></label></div><button onClick={()=>{onCreate({name:'TNB Electricity – Scanned',category:'Electricity',amount:186.4,due:'18 Mar 2025',progress:0,status:'Pending'},houseMembers.map(m=>m.user_id));toast('Scanned bill saved and split');close()}} className="btn-primary mt-5 w-full justify-center">Review & save bill</button></div>}</Modal>;
 
   function create(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
     const form=new FormData(e.currentTarget);
     const rawDate=String(form.get('due'));
     const due=rawDate ? new Date(`${rawDate}T00:00:00`).toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}) : '25 Mar 2025';
-    onCreate({name:String(form.get('name')),category:String(form.get('category')),amount:rm(amount),due,progress:0,status:'Pending'});
-    toast('New bill created and split automatically');
-    close();
+    const name=String(form.get('name')).trim();
+    if(!name||rm(amount)<=0)return;
+    const bill:Bill={name,category:String(form.get('category')),amount:rm(amount),due,progress:0,status:'Pending'};
+    // Custom split shares ride along via module-level bridge; publishBill reads them.
+    pendingCustomShares=split==='custom'?{...customShares}:null;
+    onCreate(bill,participants);
   }
 
-  return <Modal title="Add New Bill" subtitle="Create and split a household expense." close={close}><form onSubmit={create} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2"><label className="label sm:col-span-2">Bill name<input name="name" required className="field" placeholder="e.g. March electricity bill"/></label><label className="label">Bill category<select name="category" className="field"><option>House Rent</option><option>Electricity</option><option>Water</option><option>Internet</option><option>Household Supplies</option><option>Other Expenses</option></select></label><label className="label">Total amount<input required type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(Number(e.target.value))} className="field" placeholder="RM 0.00"/></label><label className="label">Billing month<input className="field" type="month" defaultValue="2025-03"/></label><label className="label">Due date<input name="due" className="field" type="date" defaultValue="2025-03-25"/></label></div><label className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 hover:border-emerald-400"><Icon name="upload" size={18}/><span className="ml-2">Upload bill document</span><input type="file" className="hidden"/></label><div><p className="text-xs font-semibold text-slate-700">Participating members</p><div className="mt-2 flex flex-wrap gap-2">{members.map(m=><label key={m.name} className="flex items-center gap-2 rounded-lg bg-slate-50 px-3 py-2 text-[10px]"><input type="checkbox" defaultChecked className="accent-emerald-600"/>{m.name.split(' ')[0]}</label>)}</div></div><div><p className="text-xs font-semibold text-slate-700">Split method</p><div className="mt-2 grid grid-cols-2 gap-2"><button type="button" onClick={()=>setSplit('equal')} className={`rounded-xl border p-3 text-xs font-semibold ${split==='equal'?'border-emerald-500 bg-emerald-50 text-emerald-700':'border-slate-200'}`}>Equal split</button><button type="button" onClick={()=>setSplit('custom')} className={`rounded-xl border p-3 text-xs font-semibold ${split==='custom'?'border-emerald-500 bg-emerald-50 text-emerald-700':'border-slate-200'}`}>Custom split</button></div></div>{split==='custom'&&<div className="rounded-xl border border-slate-200 p-4"><p className="text-[10px] text-slate-400">Preview only — in the full version each member's share is saved individually. Enter shares that add up to the total.</p><div className="mt-3 space-y-2">{members.map(m=><div key={m.name} className="flex items-center justify-between gap-3"><span className="text-[10px] font-medium text-slate-600">{m.name}</span><input type="number" min="0" step="0.01" placeholder="RM 0.00" className="field w-32 py-2"/></div>)}</div><p className="mt-3 text-[10px] text-slate-400">Total entered must equal <b>RM {amount.toFixed(2)}</b>.</p></div>}<div className="rounded-2xl bg-slate-950 p-4 text-white"><div className="flex justify-between"><div><p className="text-[10px] text-slate-400">Calculated per member</p><p className="mt-1 text-lg font-bold">RM {rm(amount/5).toFixed(2)}</p></div><div className="text-right"><p className="text-[10px] text-slate-400">5 participants</p><p className="mt-1 text-xs font-semibold text-emerald-400">RM {rm(amount).toFixed(2)} total</p></div></div></div><button className="btn-primary w-full justify-center"><Icon name="plus" size={16}/> Create and split bill</button></form></Modal>;
+  return <Modal title="Add New Bill" subtitle="Create and split a household expense." close={close}><form onSubmit={create} className="space-y-4"><div className="grid gap-4 sm:grid-cols-2"><label className="label sm:col-span-2">Bill name<input name="name" required className="field" placeholder="e.g. March electricity bill"/></label><label className="label">Bill category<select name="category" className="field"><option>House Rent</option><option>Electricity</option><option>Water</option><option>Internet</option><option>Household Supplies</option><option>Other Expenses</option></select></label><label className="label">Total amount<input required type="number" min="0.01" step="0.01" value={amount} onChange={e=>setAmount(Number(e.target.value))} className="field" placeholder="RM 0.00"/></label><label className="label">Billing month<input className="field" type="month" defaultValue="2025-03"/></label><label className="label">Due date<input name="due" className="field" type="date" defaultValue="2025-03-25"/></label></div><label className="block cursor-pointer rounded-xl border-2 border-dashed border-slate-200 p-4 text-center text-xs text-slate-500 hover:border-emerald-400"><Icon name="upload" size={18}/><span className="ml-2">Upload bill document</span><input type="file" className="hidden"/></label><div><div className="flex items-center justify-between"><p className="text-xs font-semibold text-slate-700">Participating members <span className="text-emerald-600">({participants.length}/{houseMembers.length} selected)</span></p>{houseMembers.length>0&&<label className="flex items-center gap-2 text-[10px] font-semibold text-emerald-600"><input type="checkbox" checked={participants.length===houseMembers.length} onChange={e=>setParticipants(e.target.checked?houseMembers.map(m=>m.user_id):[])} className="size-3.5 accent-emerald-600"/>Select all</label>}</div>
+    {houseMembers.length===0?<p className="mt-2 rounded-lg bg-amber-50 p-2.5 text-[10px] text-amber-700">No members in your household yet. Share the invitation code first.</p>
+    :<div className="mt-2 flex flex-wrap gap-2">{houseMembers.map(m=><label key={m.user_id} className={`flex items-center gap-2 rounded-lg px-3 py-2 text-[10px] ${participants.includes(m.user_id)?'bg-emerald-50 text-emerald-800':'bg-slate-50 text-slate-400'}`}><input type="checkbox" checked={participants.includes(m.user_id)} onChange={()=>setParticipants(cur=>cur.includes(m.user_id)?cur.filter(x=>x!==m.user_id):[...cur,m.user_id])} className="accent-emerald-600"/>{m.full_name}{m.role==='treasurer'&&' (you)'}</label>)}</div>}
+    {participants.length===0&&<p className="mt-2 rounded-lg bg-rose-50 p-2 text-[10px] text-rose-700">Select at least one participating member.</p>}</div><div><p className="text-xs font-semibold text-slate-700">Split method</p><div className="mt-2 grid grid-cols-2 gap-2"><button type="button" onClick={()=>setSplit('equal')} className={`rounded-xl border p-3 text-xs font-semibold ${split==='equal'?'border-emerald-500 bg-emerald-50 text-emerald-700':'border-slate-200'}`}>Equal split</button><button type="button" onClick={()=>setSplit('custom')} className={`rounded-xl border p-3 text-xs font-semibold ${split==='custom'?'border-emerald-500 bg-emerald-50 text-emerald-700':'border-slate-200'}`}>Custom split</button></div></div>{split==='custom'&&<div className="rounded-xl border border-slate-200 p-4"><p className="text-[10px] text-slate-400">Enter each selected member's share. All amounts must add up exactly to the bill total.</p><div className="mt-3 space-y-2">{houseMembers.filter(m=>participants.includes(m.user_id)).map(m=><div key={m.user_id} className="flex items-center justify-between gap-3"><span className="text-[10px] font-medium text-slate-600">{m.full_name}</span><input type="number" min="0" step="0.01" value={customShares[m.user_id]??''} onChange={e=>setCustomShares({...customShares,[m.user_id]:Math.max(0,Number(e.target.value))})} placeholder="RM 0.00" className="field w-32 py-2"/></div>)}</div><p className="mt-3 text-[10px] text-slate-400">Total entered: <b>RM {rm(Object.values(customShares).reduce((a,v)=>a+Number(v||0),0)).toFixed(2)}</b> of <b>RM {amount.toFixed(2)}</b></p></div>}<div className="rounded-2xl bg-slate-950 p-4 text-white"><div className="flex justify-between"><div><p className="text-[10px] text-slate-400">{split==='equal'?'Calculated per member':'Custom shares'}</p><p className="mt-1 text-lg font-bold">{split==='equal'?`RM ${participants.length>0?rm(amount/participants.length).toFixed(2):'0.00'}`:`RM ${rm(Object.values(customShares).reduce((a,v)=>a+Number(v||0),0)).toFixed(2)}`}</p></div><div className="text-right"><p className="text-[10px] text-slate-400">{participants.length} participant{participants.length===1?'':'s'}</p><p className="mt-1 text-xs font-semibold text-emerald-400">RM {rm(amount).toFixed(2)} total</p></div></div>{split==='equal'&&participants.length>0&&<p className="mt-2 text-[9px] text-slate-400">Rounded to sen — the last participant absorbs any remainder so shares always sum to the total.</p>}</div>
+  <button type="submit" disabled={participants.length===0||creatingBill||(split==='custom'&&rm(Object.values(customShares).reduce((a,v)=>a+Number(v||0),0))!==rm(amount))} className="btn-primary w-full justify-center disabled:pointer-events-none disabled:opacity-40"><Icon name="plus" size={16}/>{creatingBill?'Creating…':'Create and split bill'}</button></form></Modal>;
 }
 
 function Modal({title,subtitle,close,children}:{title:string;subtitle:string;close:()=>void;children:ReactNode}){
@@ -709,6 +726,24 @@ export default function App() {
   const [memberCount,setMemberCount]=useState(0);
   const [pendingDbId,setPendingDbId]=useState<string|undefined>(undefined);
   const [houseMembers,setHouseMembers]=useState<HouseMember[]>([]);
+  const [notifications,setNotifications]=useState<DbNotification[]>([]);
+  const [unreadCount,setUnreadCount]=useState(0);
+  const loadNotifications=()=>{
+    fetchMyNotifications().then(n=>{setNotifications(n);setUnreadCount(n.filter(x=>!x.is_read).length)}).catch(()=>{});
+  };
+  // Realtime subscription scoped to this user; cleaned up on unmount/logout.
+  useEffect(()=>{
+    loadNotifications();
+    let channel: ReturnType<typeof supabaseClient.channel> | null = null;
+    supabaseClient.auth.getUser().then(({ data: { user } }) => {
+      if (!user) return;
+      channel = supabaseClient.channel('notifications-'+user.id)
+        .on('postgres_changes',{event:'*',schema:'public',table:'notifications',filter:'user_id=eq.'+user.id},
+          ()=>loadNotifications())
+        .subscribe();
+    });
+    return ()=>{ if(channel) supabaseClient.removeChannel(channel); };
+  },[]);
   // The authenticated user's own identity, loaded from the Supabase session + profiles table.
   const [profile,setProfile]=useState<{ id:string; full_name:string; email:string; avatar_url:string|null }|null>(null);
   const [profileLoading,setProfileLoading]=useState(true);
@@ -836,6 +871,9 @@ export default function App() {
       setPending(payment);
       await refreshFromDb();
       toast('Payment submitted — awaiting treasurer verification');
+      createNotification({userId:profile?.id??'',householdId:membership.household_id,type:'payment_pending',
+        title:'Payment pending verification',
+        message:`Your ${payment.source==='FPX'?'FPX payment':'receipt'} of RM ${payment.amount.toFixed(2)} was submitted and is awaiting Treasurer confirmation.`}).catch(()=>{});
       go('member');
     }catch(e){console.error('submitPayment failed',e);toast(e instanceof Error?e.message:'Payment failed')}
   }
@@ -864,6 +902,9 @@ export default function App() {
       });
       setModal(null);
       await refreshFromDb();
+      createNotification({userId:profile?.id??'',householdId:membership.household_id,type:'payment_pending',
+        title:'Receipt submitted for review',
+        message:`A receipt of RM ${claimed.toFixed(2)} was uploaded for ${chosen.length} bill(s) and is awaiting Treasurer confirmation.`}).catch(()=>{});
       toast('Receipt uploaded — AI extraction complete, awaiting verification');
       go('payments');
     }catch(e){console.error('submitReceipt failed',e);toast(e instanceof Error?e.message:'Receipt submission failed')}
@@ -872,10 +913,20 @@ export default function App() {
     if(confirmingRef===paymentId)return;
     setConfirmingRef(paymentId);
     try{
+      const outstandingBefore=rm(memberBills.reduce((s,b)=>s+Math.max(0,b.original-b.paid),0));
       const applied=await confirmPaymentApi(paymentId,actual);
       await refreshFromDb();
       setPending(null);
       setReceipt(null);
+      if(applied>0){
+        createNotification({userId:profile?.id??'',householdId:membership!.household_id,type:'payment_confirmed',
+          title:'Payment confirmed',
+          message:`Your payment of RM ${rm(applied).toFixed(2)} has been confirmed${outstandingBefore-applied>0.005?`. Your remaining outstanding balance is RM ${rm(outstandingBefore-applied).toFixed(2)}.`:'. All selected bills are fully paid.'}`}).catch(()=>{});
+      } else {
+        createNotification({userId:profile?.id??'',householdId:membership!.household_id,type:'manual_review',
+          title:'Manual review required',message:'A payment could not be applied and was moved to manual review.'}).catch(()=>{});
+      }
+      loadNotifications();
       toast(applied>0?`Payment of RM ${rm(applied).toFixed(2)} confirmed & applied`:'Nothing to apply — moved to manual review');
     }catch(e){console.error('confirm failed',e);toast(e instanceof Error?e.message:'Confirmation failed')}
     finally{setConfirmingRef(null)}
@@ -909,7 +960,7 @@ export default function App() {
     } else setPending(null);
   }
   const [creatingBill,setCreatingBill]=useState(false);
-  async function publishBill(bill:Bill){
+  async function publishBill(bill:Bill,participantIds?:string[]){
     if(!membership){toast('Not connected to a household');return}
     if(creatingBill)return; // guard double-click: prevents duplicate bill rows
     setCreatingBill(true);
@@ -925,8 +976,11 @@ export default function App() {
       await createBillWithSplit(membership.household_id,{
         name:bill.name,category:bill.category,amount:bill.amount,
         billingMonth,dueDate:dueISO,
-      });
+      },participantIds);
       toast('Bill created and split automatically');
+      // Notification: bill published (actor = treasurer, RLS permits self-insert)
+      createNotification({userId:profile?.id??'',householdId:membership.household_id,type:'bill_published',
+        title:'New monthly bill published',message:`"${bill.name}" (RM ${bill.amount.toFixed(2)}) has been split across ${participantIds?.length??1} participant(s).`}).catch(()=>{});
       // Reload from DB so every screen reflects the real state.
       const [dbBills, splits] = await Promise.all([
         fetchBills(membership.household_id),
@@ -956,4 +1010,4 @@ export default function App() {
     setHouseholdBills(current=>current.map(b=>b.name===name?{...b,...patch}:b));
     setMemberBills(current=>current.map(b=>b.name===patch.name?{...b,name:patch.name,category:patch.category||b.category,original:patch.amount?rm(patch.amount/5):b.original,due:patch.due||b.due}:b));
   }
-  return <>{page==='landing'?<Landing go={go}/>:page==='forgot'?<ForgotPassword go={go}/>:page==='reset'?<ResetPassword go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={p=>confirmPaymentDb(p.paymentId,p.actual)} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership} memberCount={memberCount} pendingDbId={pendingDbId} houseMembers={houseMembers} profile={profile} profileLoading={profileLoading}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;}
+  return <>{page==='landing'?<Landing go={go}/>:page==='forgot'?<ForgotPassword go={go}/>:page==='reset'?<ResetPassword go={go}/>:page==='login'||page==='register'?<Auth page={page} go={go}/>:page==='onboarding'?<Onboarding go={go} onDone={r=>setRole(r)}/>:<AppShell page={page} go={go} openModal={setModal} toast={toast} householdBills={householdBills} deleteBill={removeBill} memberBills={memberBills} records={records} pending={pending} submitPayment={submitPayment} confirmPayment={p=>confirmPaymentDb(p.paymentId,p.actual)} isMemberRole={role==='member'} receipt={receipt} clearReceipt={()=>setReceipt(null)} openReceipt={ids=>{setReceiptBillIds(ids);setModal('receipt')}} membership={membership} memberCount={memberCount} pendingDbId={pendingDbId} houseMembers={houseMembers} profile={profile} profileLoading={profileLoading} notifications={notifications} loadNotifications={loadNotifications} unreadCount={unreadCount}/>} {modal&&<BillModal type={modal} close={()=>setModal(null)} toast={toast} onCreate={publishBill} onUpdate={updateBill} householdBills={householdBills} submitReceipt={submitReceipt} receiptBillIds={receiptBillIds} houseMembers={houseMembers} creatingBill={creatingBill}/>} {notice&&<div className="fixed bottom-24 left-1/2 z-[70] flex -translate-x-1/2 items-center gap-2 whitespace-nowrap rounded-full bg-slate-950 px-4 py-3 text-xs font-semibold text-white shadow-2xl lg:bottom-6"><span className="grid size-5 place-items-center rounded-full bg-emerald-500"><Icon name="check" size={12}/></span>{notice}</div>}</>;}
