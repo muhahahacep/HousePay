@@ -145,7 +145,7 @@ function Landing({ go }: { go: (p: Page) => void }) {
       <div className="mx-auto flex h-18 max-w-7xl items-center justify-between px-5 lg:px-8">
         <Logo/>
         <nav className="hidden items-center gap-8 text-sm font-medium text-slate-600 md:flex">
-          <a href="#features" className="hover:text-emerald-600">Features</a><a href="#how" className="hover:text-emerald-600">How it works</a><a href="#security" className="hover:text-emerald-600">Security</a>
+          <a href="#features" className="hover:text-emerald-600">Features</a><a href="#how" className="hover:text-emerald-600">How it works</a><a href="#sdg" className="hover:text-emerald-600">SDG</a>
         </nav>
         <div className="flex items-center gap-2"><button onClick={() => go('login')} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-700 hover:bg-slate-50">Log in</button><button onClick={() => go('register')} className="rounded-xl bg-emerald-600 px-4 py-2.5 text-sm font-semibold text-white shadow-lg shadow-emerald-600/20 hover:bg-emerald-700">Get started</button></div>
       </div>
