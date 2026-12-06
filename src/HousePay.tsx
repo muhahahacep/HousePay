@@ -8,6 +8,7 @@ import { createPendingPayment, fetchPayments, confirmPayment as confirmPaymentAp
 import { fetchMyNotifications, markNotificationRead, markAllNotificationsRead, createNotification, type DbNotification } from './lib/notifications';
 import { fetchHouseMembersWithStatus } from './lib/members';
 import type { HouseMember } from './lib/members';
+import ScanModal from './ScanModal';
 
 type Page =
   | 'landing'
@@ -651,7 +652,6 @@ let pendingCustomShares: Record<string, number> | null = null;
 
 function BillModal({ type, close, toast, onCreate, onUpdate, householdBills, submitReceipt, receiptBillIds, houseMembers, creatingBill }: { type:ModalType;close:()=>void;toast:(x:string)=>void;onCreate:(bill:Bill,participantIds:string[])=>void;onUpdate:(name:string,patch:Partial<Bill>)=>void;householdBills:Bill[];submitReceipt:(fileName:string,amount:number,billIds:string[])=>void;receiptBillIds:string[];houseMembers:HouseMember[];creatingBill:boolean }) {
   const editing=type==='edit-bill'?householdBills[0]:null;
-  const [scanned,setScanned]=useState(false);
   const [split,setSplit]=useState<'equal'|'custom'>('equal');
   const [amount,setAmount]=useState(250);
   const [participants,setParticipants]=useState<string[]>(houseMembers.map(m=>m.user_id));
@@ -689,7 +689,7 @@ function BillModal({ type, close, toast, onCreate, onUpdate, householdBills, sub
     <p className="mt-3 text-center text-[9px] leading-4 text-slate-400">AI extraction is a simulation and is not proof of an actual bank transfer. The Treasurer must confirm the money received.</p>
   </Modal>;
 
-  if(type==='scan') return <Modal title="AI Bill Scanner" subtitle="Let AI extract the details from your bill." close={close}><div className="rounded-2xl border-2 border-dashed border-slate-200 bg-slate-50 p-8 text-center"><div className="mx-auto grid size-12 place-items-center rounded-xl bg-emerald-50 text-emerald-600"><Icon name={scanned?'check':'scan'} size={23}/></div><p className="mt-4 text-sm font-semibold">{scanned?'Bill scanned successfully':'Drop your bill here'}</p><p className="mt-1 text-[10px] text-slate-400">PNG, JPG or PDF up to 10MB</p><button onClick={()=>setScanned(true)} className="btn-secondary mt-4"><Icon name="upload" size={14}/>{scanned?'Scan another':'Choose file'}</button></div>{scanned&&<div className="mt-5"><div className="mb-3 flex items-center gap-2 rounded-xl bg-emerald-50 p-3 text-[10px] font-medium text-emerald-700"><Icon name="sparkle" size={14}/> Simulated AI extracted the following information with 98% confidence.</div><div className="grid gap-3 sm:grid-cols-2"><label className="label">Bill provider<input className="field" defaultValue="Tenaga Nasional Berhad"/></label><label className="label">Category<select className="field"><option>Electricity</option></select></label><label className="label">Total amount<input className="field" defaultValue="RM 186.40"/></label><label className="label">Billing date<input className="field" defaultValue="01 Mar 2025"/></label><label className="label sm:col-span-2">Payment due date<input className="field" defaultValue="18 Mar 2025"/></label></div><button onClick={()=>{onCreate({name:'TNB Electricity – Scanned',category:'Electricity',amount:186.4,due:'18 Mar 2025',progress:0,status:'Pending'},houseMembers.map(m=>m.user_id));toast('Scanned bill saved and split');close()}} className="btn-primary mt-5 w-full justify-center">Review & save bill</button></div>}</Modal>;
+  if(type==='scan') return <ScanModal houseMembers={houseMembers} creatingBill={creatingBill} close={close} toast={toast} onSave={(b,ids)=>onCreate({name:b.name,category:b.category,amount:b.amount,due:b.due,progress:0,status:'Pending'},ids)}/>;
 
   function create(e:FormEvent<HTMLFormElement>) {
     e.preventDefault();
