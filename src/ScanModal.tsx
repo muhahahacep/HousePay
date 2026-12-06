@@ -61,18 +61,28 @@ async function extractWithAI(file: File): Promise<ExtractResult> {
     r.readAsDataURL(file);
   });
   const base64 = dataUrl.slice(dataUrl.indexOf(',') + 1);
-  const res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent', {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-goog-api-key': AI_KEY },
-    body: JSON.stringify({
-      contents: [{ parts: [
-        { text: EXTRACT_PROMPT },
-        { inline_data: { mime_type: file.type || 'image/jpeg', data: base64 } },
-      ] }],
-      generationConfig: { temperature: 0, responseMimeType: 'application/json' },
-    }),
+  const body = JSON.stringify({
+    contents: [{ parts: [
+      { text: EXTRACT_PROMPT },
+      { inline_data: { mime_type: file.type || 'image/jpeg', data: base64 } },
+    ] }],
+    generationConfig: { temperature: 0, responseMimeType: 'application/json' },
   });
-  if (!res.ok) throw new Error(`AI service error (${res.status})`);
+  // The free-tier Gemini endpoint intermittently returns 503 under load — retry a few
+  // times before giving up and falling back to manual entry.
+  let res!: Response;
+  for (let attempt = 1; attempt <= 3; attempt++) {
+    try {
+      res = await fetch('https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', 'X-goog-api-key': AI_KEY },
+        body,
+      });
+      if (res.ok) break;
+    } catch { /* network error — count as a failed attempt and retry */ }
+    if (attempt < 3) await new Promise(r => setTimeout(r, 1500 * attempt));
+  }
+  if (!res || !res.ok) throw new Error(`AI service error (${res?.status ?? 'network'})`);
   const json = await res.json();
   const text: string = json?.candidates?.[0]?.content?.parts?.map((p: { text?: string }) => p.text ?? '').join('') ?? '';
   const cleaned = text.replace(/^```json\s*/i, '').replace(/```\s*$/, '').trim();
