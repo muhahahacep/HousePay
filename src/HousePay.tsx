@@ -30,6 +30,11 @@ type Page =
 
 // All monetary values are rounded to sen (2 decimal places) to avoid float drift.
 const rm = (n: number) => Math.round(n * 100) / 100;
+/** Payment date formatting with invalid-date protection. */
+const fmtPayDate = (iso: string) => {
+  const d = new Date(iso.endsWith('Z') || iso.includes('+') ? iso : iso + 'Z');
+  return isNaN(d.getTime()) ? '—' : d.toLocaleDateString('en-GB', { day: '2-digit', month: 'short', year: 'numeric' });
+};
 
 type ModalType = 'bill' | 'scan' | 'edit-bill' | 'receipt';
 type Bill = { id?: string; name: string; category: string; amount: number; due: string; progress: number; status: string };
@@ -557,7 +562,7 @@ function PaymentHistoryTable({ records }: { records:PaymentRecord[] }) {
 }
 
 function PaymentHistory({ records, memberOnly=false, memberName='' }: { records:PaymentRecord[];memberOnly?:boolean;memberName?:string }) {
-  const shown=memberOnly?records.filter(r=>r.member===memberName||memberName===''):records;
+  const shown=memberOnly?records.filter(r=>r.member===memberName||memberName===''||r.member==='Member'):records;
   return <><PageHead title="Payment History" subtitle={memberOnly?'Your confirmed and pending transactions.':'All household payment transactions.'}/><div className="mt-6"><PaymentHistoryTable records={shown}/></div></>;
 }
 
@@ -821,8 +826,18 @@ export default function App() {
           const allSplits = membership.role==='treasurer' ? splits : await fetchSplits(membership.household_id);
           for(const s of allSplits as DbSplit[]) cover.set(s.bill_id,(cover.get(s.bill_id)??0)+1);
           const stale=(dbBills as DbBill[]).filter(b=>(cover.get(b.id)??0)!==(count??0));
-          for(const b of stale) await resplitBillEqually(b.id);
-          if(stale.length){
+          // RLS: only the treasurer may insert/update bill_splits. Running the resplit
+          // as a resident would fail silently, so it is deferred to the treasurer's
+          // next app load (their own backfill pass below covers it).
+          if(membership.role==='treasurer'){
+            for(const b of stale){
+              try{ await resplitBillEqually(b.id); }
+              catch(re){ if(!(re instanceof Error && re.message==='RESPLIT_DEFERRED_PENDING')) throw re; }
+            }
+          } else if(stale.length){
+            console.info('Resplit deferred to treasurer for', stale.length, 'bill(s)');
+          }
+          if(membership.role==='treasurer'&&stale.length){
             const [rb, rs] = await Promise.all([fetchBills(membership.household_id), fetchSplits(membership.household_id)]);
             dbBills.length=0; dbBills.push(...rb);
             splits.length=0; splits.push(...(membership.role==='treasurer'?rs:await fetchMySplits(membership.household_id)) as typeof splits);
@@ -853,6 +868,20 @@ export default function App() {
         }));
         setDbLoaded(true);
       }catch(e){console.error('DB load failed',e);setDbLoaded(true)}
+      // Load payment records too (history + dashboards need them on fresh page load).
+      try{
+        const pay = await fetchPayments(membership.household_id);
+        if(!alive)return;
+        setRecords(pay.map(p=>({
+          id:p.reference,date:fmtPayDate(p.created_at),
+          categories:[p.type==='full'?'Full payment':'Partial payment'],
+          amount:Number(p.amount),allocation:{},remaining:0,
+          status:p.status==='pending_verification'?'Pending Verification':p.status==='paid'?'Paid':p.status==='partially_paid'?'Partially Paid':p.status==='manual_review'?'Manual Review':'Rejected',
+          type:p.type==='full'?'Full':'Partial',
+          member:(p as {payer?:{full_name?:string}}).payer?.full_name ?? ((p as {payer_id?:string}).payer_id===profile?.id?(profile?.full_name||'You'):'Member'),
+          source:p.source==='fpx'?'FPX':'Receipt',
+        })));
+      }catch(pe){console.warn('payments load failed',pe)}
     })();
     return ()=>{alive=false};
   },[membership]);
@@ -951,11 +980,11 @@ export default function App() {
       return {id:s.id,name:dbBill?.name??'Bill',category:dbBill?.category??'Other Expenses',month:new Date(`${dbBill?.billing_month??'2025-03-01'}T00:00:00`).toLocaleDateString('en-GB',{month:'long',year:'numeric'}),original:Number(s.original_amount),paid:Number(s.paid_amount),due:dbBill?fmt(dbBill.due_date):''};
     }));
     setRecords(pay.map(p=>({
-      id:p.reference,date:new Date(p.created_at+'Z').toLocaleDateString('en-GB',{day:'2-digit',month:'short',year:'numeric'}),
+      id:p.reference,date:fmtPayDate(p.created_at),
       categories:[p.type==='full'?'Full payment':'Partial payment'],
       amount:Number(p.amount),allocation:{},remaining:0,
       status:p.status==='pending_verification'?'Pending Verification':p.status==='paid'?'Paid':p.status==='partially_paid'?'Partially Paid':p.status==='manual_review'?'Manual Review':'Rejected',
-      type:p.type==='full'?'Full':'Partial',member:p.payer?.full_name??'Member',source:p.source==='fpx'?'FPX':'Receipt',
+      type:p.type==='full'?'Full':'Partial',member:(p as {payer?:{full_name?:string}}).payer?.full_name ?? ((p as {payer_id?:string}).payer_id===profile?.id?(profile?.full_name||'You'):'Member'),source:p.source==='fpx'?'FPX':'Receipt',
     })));
     // Track the DB id of the oldest pending payment (treasurer uses it to confirm).
     const pend=pay.find(p=>p.status==='pending_verification');
