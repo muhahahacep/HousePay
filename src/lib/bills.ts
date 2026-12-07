@@ -146,6 +146,19 @@ export async function resplitBillEqually(billId: string): Promise<void> {
   if (bErr) throw bErr;
   if (!bill) throw new Error('Bill not found');
 
+  // Safety: never rescale splits while a payment referencing this bill is still
+  // pending verification — the treasurer's confirm would apply amounts computed
+  // against the old shares. Defer until that payment is processed.
+  const { data: pending, error: pErr } = await supabase
+    .from('payments')
+    .select('id, status, payment_allocations!inner(bill_split_id)')
+    .eq('household_id', bill.household_id)
+    .eq('status', 'pending_verification')
+    .eq('payment_allocations.bill_split_id', (await supabase.from('bill_splits').select('id').eq('bill_id', billId)).data?.map(s => s.id) ?? ['00000000-0000-0000-0000-000000000000'])
+    .limit(1);
+  if (pErr) throw pErr;
+  if (pending && pending.length > 0) throw new Error('RESPLIT_DEFERRED_PENDING');
+
   const { data: members, error: mErr } = await supabase
     .from('household_members').select('user_id').eq('household_id', bill.household_id);
   if (mErr) throw mErr;
